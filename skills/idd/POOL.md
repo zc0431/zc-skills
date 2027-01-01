@@ -9,15 +9,15 @@
 ```bash
 # 无 target：p0 → p1 → p2 逐层取最旧（同层 bug 优先于 enhancement，再按 createdAt 升序）；
 # 无优先级标签则回落普通队列最旧。池空 → 输出 "governance"。
-NEXT=$(node "$SKILL_DIR/pick-issue.mjs")
+NEXT=$(node "$SKILL_DIR/issue/pick-issue.mjs")
 
 # 有 target：issue 引用形态（#N / 纯数字 / issue URL）直接锁定；文本形态输出 "text-match:<N>" / "text-no-match"。
 # 拦截（不存在/已关闭/冲突）一律非零退出（脚本已评论+写 boot log）——必须 || exit 1，否则空 NEXT 流入 claim。
-NEXT=$(node "$SKILL_DIR/pick-issue.mjs" "<target text>") || exit 1
+NEXT=$(node "$SKILL_DIR/issue/pick-issue.mjs" "<target text>") || exit 1
 NEXT="${NEXT#text-match:}"   # 剥前缀，取纯 issue 号
 
 # text-no-match 时：从目标文本新建 enhancement 桩 issue（origin/ai 标签），输出 issue 号
-NEXT=$(node "$SKILL_DIR/create-issue.mjs" "<target text>" "<一句收敛标题>") || exit 1
+NEXT=$(node "$SKILL_DIR/issue/create-issue.mjs" "<target text>" "<一句收敛标题>") || exit 1
 ```
 
 文本匹配同样允许 `deferred`（与无参队列同一套 `claimable`）。issue 正文刻意做成桩：§4.B 本就治理无 spec issue 的自拟 PRD，agent 在那里回填验收标准。

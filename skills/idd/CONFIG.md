@@ -13,9 +13,9 @@
 在目标仓库根目录执行：
 
 ```bash
-node /path/to/zc-skills/skills/idd/scripts/idd.mjs config init
-node /path/to/zc-skills/skills/idd/scripts/idd.mjs config show
-node /path/to/zc-skills/skills/idd/scripts/idd.mjs config check
+node /path/to/zc-skills/skills/idd/scripts/cli/idd.mjs config init
+node /path/to/zc-skills/skills/idd/scripts/cli/idd.mjs config show
+node /path/to/zc-skills/skills/idd/scripts/cli/idd.mjs config check
 ```
 
 `config init` 会扫描常见 manifest，并生成 `.agents/idd.json`。它不会覆盖已有配置；确需重写时显式加 `--force`。

@@ -51,14 +51,14 @@ description: 注册斜杠命令 /idd——面向任意仓库的无人值守、�
 
 ## CLI 与项目配置
 
-所有阶段统一经 `scripts/idd.mjs` 调用；底层脚本保留给兼容与测试，LLM 不再记忆分散的脚本名。
+所有阶段统一经 `scripts/cli/idd.mjs` 调用；底层脚本保留给兼容与测试，LLM 不再记忆分散的脚本名。
 
 ```bash
-node "$SKILL_DIR/idd.mjs" config init   # 生成 .agents/idd.json
-node "$SKILL_DIR/idd.mjs" config show   # 查看解析后的配置
-node "$SKILL_DIR/idd.mjs" config check  # 校验组件与依赖就绪
-node "$SKILL_DIR/idd.mjs" install       # 按组件安装
-node "$SKILL_DIR/idd.mjs" verify        # 按配置验证
+node "$SKILL_DIR/cli/idd.mjs" config init   # 生成 .agents/idd.json
+node "$SKILL_DIR/cli/idd.mjs" config show   # 查看解析后的配置
+node "$SKILL_DIR/cli/idd.mjs" config check  # 校验组件与依赖就绪
+node "$SKILL_DIR/cli/idd.mjs" install       # 按组件安装
+node "$SKILL_DIR/cli/idd.mjs" verify        # 按配置验证
 ```
 
 `init` 的脏树/WIP worktree 兜底只负责装配，不重复安装依赖；claim 会启动组件化后台安装，治理或复用路径在首个依赖步骤前显式执行 `idd install`。
@@ -67,28 +67,28 @@ node "$SKILL_DIR/idd.mjs" verify        # 按配置验证
 
 ## 0. 启动（每次 run；批量模式下每 i 都跑完整 init-run——详见「批量执行契约」第 1 条）
 
-**批量模式 agent 责任**（IDD_COUNT 落地后）：agent 在 `/idd —count N` 入口处 export `IDD_BATCH_I=1` `IDD_BATCH_N=N`；**每 i 起点**（切换 i 前）`export IDD_BATCH_I=$((当前+1))`，再 `eval "$OUT"` 触发 init-run。init-run 自动透传到 per-run env 文件，下一次调用恢复 i 的 BATCH_I 值——bash 用 `eval "$(node "$SKILL_DIR/dump-sh.mjs" idd-env-$RUN_ID.json)"`，PowerShell 用 `Get-Content idd-env-$RUN_ID.json -Raw | ConvertFrom-Json | %{ Set-Item "Env:$($_.Name)" $_.Value }`（JSON 格式 + per-run 权威源）。
+**批量模式 agent 责任**（IDD_COUNT 落地后）：agent 在 `/idd —count N` 入口处 export `IDD_BATCH_I=1` `IDD_BATCH_N=N`；**每 i 起点**（切换 i 前）`export IDD_BATCH_I=$((当前+1))`，再 `eval "$OUT"` 触发 init-run。init-run 自动透传到 per-run env 文件，下一次调用恢复 i 的 BATCH_I 值——bash 用 `eval "$(node "$SKILL_DIR/claim/dump-sh.mjs" idd-env-$RUN_ID.json)"`，PowerShell 用 `Get-Content idd-env-$RUN_ID.json -Raw | ConvertFrom-Json | %{ Set-Item "Env:$($_.Name)" $_.Value }`（JSON 格式 + per-run 权威源）。
 
 ```bash
 # init-run 必须字面路径调用（SKILL_DIR 由它导出；cd 进 worktree 后相对路径失效）。两步走防吞早退退出码：
-OUT=$(node .agents/skills/idd/scripts/idd.mjs init) || exit 1
+OUT=$(node .agents/skills/idd/scripts/cli/idd.mjs init) || exit 1
 eval "$OUT"
 idd_cleanup() { [ -n "${LOCK:-}" ] && rm -rf "$LOCK"; }
 trap idd_cleanup EXIT
-[ -n "$WORKTREE_DIR" ] && eval "$(node "$SKILL_DIR/enter-worktree.mjs")"
-node "$SKILL_DIR/idd.mjs" cleanup "$LOCK" "$WORKTREE_DIR"   # run 结束幂等收尾
+[ -n "$WORKTREE_DIR" ] && eval "$(node "$SKILL_DIR/claim/enter-worktree.mjs")"
+node "$SKILL_DIR/cli/idd.mjs" cleanup "$LOCK" "$WORKTREE_DIR"   # run 结束幂等收尾
 ```
 
 收尾守卫（红灯 ≠ 工作作废）：`guard.mjs verify-loop` 连红 3 轮拦截退出时会落 per-run 红灯标记（`<LOG_ROOT>/verify-red-<RUN_ID>`）；cleanup.mjs 看到标记即**拒绝收尾**（锁与 worktree 都保留——verify 3 次仍红按 §6.4 属本 diff 继续修，worktree 留给自愈/下 run 接手/§1.3 mtime 兜底）。所有回收路径（cleanup/finalize/sweep）删除 worktree 前都会把未提交 diff 存档到 `<LOG_ROOT>/orphan-diff-<RUN_ID>.patch`，未跟踪与二进制文件整拷贝到 `<LOG_ROOT>/orphan-untracked-<RUN_ID>/`（预算 `IDD_ORPHAN_ARCHIVE_BUDGET_MB`，默认 100MB）。确认红灯工作确实作废时，设 `IDD_CLEANUP_FORCE=1` 重跑 cleanup 显式覆盖。**不要**在 verify 红灯后直接调 cleanup 收尾——红灯 ≠ 工作作废（实录事故：40 分钟未提交工作连 worktree 一起被删，见 FAULTS.md）——等 PR 交付后 finalize 终态收尾。
 
-多调用驱动铁律：**禁止**逐 Bash 调用挂 trap（shell 即退会误清 worktree/锁）、**禁止** source 共享指针 `idd-env.json`；每次调用前从 per-run 权威源恢复 env——`eval "$(node "$SKILL_DIR/dump-sh.mjs" "<LOG_ROOT>/idd-env-$RUN_ID.json")"`（PowerShell/Node 形态与机制注解见 ARCHITECTURE.md；run 系脚本已内置自校正）。**上下文中丢失本 run 的 RUN_ID 时，禁止从共享指针或任何 `idd-env-*.json` 推断身份**——并行 run 的身份不可互借（F-15），唯一正确动作是重新 init-run，旧 run 由 recovery-sweep 收尸。
+多调用驱动铁律：**禁止**逐 Bash 调用挂 trap（shell 即退会误清 worktree/锁）、**禁止** source 共享指针 `idd-env.json`；每次调用前从 per-run 权威源恢复 env——`eval "$(node "$SKILL_DIR/claim/dump-sh.mjs" "<LOG_ROOT>/idd-env-$RUN_ID.json")"`（PowerShell/Node 形态与机制注解见 ARCHITECTURE.md；run 系脚本已内置自校正）。**上下文中丢失本 run 的 RUN_ID 时，禁止从共享指针或任何 `idd-env-*.json` 推断身份**——并行 run 的身份不可互借（F-15），唯一正确动作是重新 init-run，旧 run 由 recovery-sweep 收尸。
 **cwd 铁律（多调用驱动常态）**：harness 的持久 shell 会把 cwd 停留在 run worktree；finalize/cleanup 删除 worktree 后，若 cwd 仍指向其中，下一次 Bash 调用将 `spawn ENOENT`（agent 整体失去执行能力，实测事故）。因此：①每次 Bash 调用前显式 `cd` 到目标绝对路径（推荐主检出根）；②finalize/cleanup 之后的第一条命令必须是 `cd <主检出绝对路径>`；③run 中途每条命令也应带 `cd "$WORKTREE_DIR"` 前缀，不依赖上一条调用的 cwd 残留。
 
 机制注解（SKILL_DIR worktree 副本优先/自举自愈、指针与 per-run env 双文件、owner 绑定、归属 fail-fast、worktree 回收时序等设计脉络）见 **[ARCHITECTURE.md](./ARCHITECTURE.md) §启动契约机制注解**——改契约前必读，run 中不需要。
 
 脚本职责：前置检查（**严禁 bare 机检**——`isBareRepo()` 命中即 fail-fast 见 §7、fetch upstream/origin、`gh` 自举+登录检查、仓库确认、local git 身份覆盖检查——local 覆盖 global 真人身份即 fail-fast 指引人工移除，不自动改写）、生成 `AGENT_ID`/`RUN_ID`/`START_TIME` 并 export、限流检查（<50 余量则写 boot log 早退）、**主检出快照**（人机隔离——`captureMainCheckoutState()` 落盘 `<LOG_ROOT>/main-checkout-<RUN_ID>.json`，cleanup.mjs 收尾 `diffMainCheckoutState()` 比对漂移，见 §7）。**脏树不退出、绝不自动 stash**：脚本会把本次 run 迁入基于 `upstream/main` 的一次性 worktree（输出 `WORKTREE_DIR` 非空时，调用方 `cd` 进去——分支 ref 保留，日志/锁仍写主检出的 `$LOG_ROOT`）。这是**所有 run** 的脏树/WIP 兜底；认领 run 的 worktree 隔离另由 §3.5 保障——干净树时在那里新建 run worktree，脏树时直接复用这里迁入的；装配出口自检（.git 文件 + worktree list 注册 + 根 manifest——半装配先清理残骸原地重试一次，重试仍失败才 stage 失败回收，不流入调用方）；装配器全程剥 GIT_* 管道变量（并行 run 的 GIT_DIR/GIT_WORK_TREE 残留会把 add/install 劫持到别仓/半装配态）；claim 成功路径另有消费方视角边界断言兜底。**worktree 自动 cleanup 由 init-run.mjs / finalize.mjs 的 exit handler 兜底**（claim §3.5 失败路径同理；init-run 侧仅在**失败退出**时回收；finalize 侧仅在**合并后的终态**时回收（issue 关闭或打 `delivered`，两者同为终态）——pending/CI 红灯路径 run 未结束不回收，终态外的回收归 cleanup.mjs 幂等收尾，孤儿兜底归 §1.3）——极端情况（进程被 kill/SIGKILL/OOM）由 §1.3 孤儿扫描兜底，cron 可选（陈锁清理 cron 已覆盖）。`upstream` = 真仓（默认由 `gh repo view` 取 `nameWithOwner`；origin 可能是 fork，不作 rebase/PR 基准）。
 
-共用函数（writeBootLog / releaseClaim / winningLabel / claimEvents / assertGitIdentity（ 身份覆盖检测）等）在 `scripts/lib.mjs`，各脚本自行 import；父 shell 需要释放认领时调 `node "$SKILL_DIR/idd.mjs" release <N> "<原因>"`。
+共用函数（writeBootLog / releaseClaim / winningLabel / claimEvents / assertGitIdentity（ 身份覆盖检测）等）在 `scripts/core/lib.mjs`，各脚本自行 import；父 shell 需要释放认领时调 `node "$SKILL_DIR/cli/idd.mjs" release <N> "<原因>"`。
 
 只读一次以获取上下文（run 中途不要重读）：`CLAUDE.md`（项目约定）、`docs/git-workflow.md`（GitHub Flow——分支/PR/三层门禁，run 的 git 行为基准）、`<全局 PRD 文件名>.md`（产品方向）、`<全局技术栈文件>.md`（工具与依赖）、`docs/specs/`（选中 issue 引用的那些）、`docs/prod/README.md`（§5.1：选中 issue 涉及哪个业务域就读该业务三件套）。
 
@@ -97,7 +97,7 @@ node "$SKILL_DIR/idd.mjs" cleanup "$LOCK" "$WORKTREE_DIR"   # run 结束幂等�
 每次 run 必跑（`recovery-sweep.mjs` 一次完成 §1.1–§1.6 全部分段：孤儿认领释放、merged-PR 补关候选、孤儿 worktree/快照/env/分支清扫——分段细则与事故史见 **[RECOVERY.md](./RECOVERY.md)** 拆册，出现 `close-candidate` 清单或 sweep 异常时加载）：
 
 ```bash
-node "$SKILL_DIR/idd.mjs" recover
+node "$SKILL_DIR/cli/idd.mjs" recover
 ```
 
 **agent 侧唯一决策点**：输出 `close-candidate: issue #N merged-PR #M` 时，逐条核对 AC（PR 描述验收清单 + 抽查 main 实现）+ 确认 `docs/prod/<biz>/prd.md` 状态已同步，**核对通过才 `gh issue close`**；不过（遗留未决）改打 `delivered` 留主管。合并不等于验收通过——绝不为清领取池而强关。配对只认 PR body 的 `Closes/Fixes/Resolves #N`，纯提及不算交付关系。
@@ -105,17 +105,17 @@ node "$SKILL_DIR/idd.mjs" recover
 ## 2. 拉取并排序领取池
 
 ```bash
-NEXT=$(node "$SKILL_DIR/idd.mjs" pick)     # stdout 是裸 issue 号或字面 governance——勿 eval（裸号会当命令执行报 127）
+NEXT=$(node "$SKILL_DIR/cli/idd.mjs" pick)     # stdout 是裸 issue 号或字面 governance——勿 eval（裸号会当命令执行报 127）
 ```
 
 - `NEXT` 为数字 → §3 认领；`NEXT` 为 `governance` → §5 治理（读 GOVERNANCE.md）。
-- `—target "<文本>"`：`#N` 锁定该 issue（`N=$(node "$SKILL_DIR/idd.mjs" pick "#<目标 issue 号>")` 捕获）；文本无匹配则 §2.2 create-issue 建桩再认领。
+- `—target "<文本>"`：`#N` 锁定该 issue（`N=$(node "$SKILL_DIR/cli/idd.mjs" pick "#<目标 issue 号>")` 捕获）；文本无匹配则 §2.2 create-issue 建桩再认领。
 - 排序/门控/去重细则见 **[POOL.md](./POOL.md)**（进入 §2 且需人工干预排序或门控判定时加载）。
 
 ## 3. 认领并搭建 run 工作区
 
 ```bash
-OUT=$(node "$SKILL_DIR/idd.mjs" claim "$NEXT" "fix" "<short-slug>" "<目标一句话>") || exit 1  # 用法：claim.mjs <N> <标准CC类型（feat|fix|docs|perf|chore…全集见 lib.RUN_BRANCH_TYPES）> <short-slug> [目标一句话]；分支类型以**目标仓 guard 白名单**为准——skill CC 全集是超集，各仓 ci-guard 可更窄（实证：Action-GO 无 ci），claim 前 fail-fast（细则见 CLAIM.md）
+OUT=$(node "$SKILL_DIR/cli/idd.mjs" claim "$NEXT" "fix" "<short-slug>" "<目标一句话>") || exit 1  # 用法：claim.mjs <N> <标准CC类型（feat|fix|docs|perf|chore…全集见 lib.RUN_BRANCH_TYPES）> <short-slug> [目标一句话]；分支类型以**目标仓 guard 白名单**为准——skill CC 全集是超集，各仓 ci-guard 可更窄（实证：Action-GO 无 ci），claim 前 fail-fast（细则见 CLAIM.md）
 eval "$OUT"    # LOG / BRANCH / WORKTREE_DIR（ISSUE_N 自动落账 per-run env，不在 stdout）
 ```
 
@@ -163,7 +163,7 @@ eval "$OUT"    # LOG / BRANCH / WORKTREE_DIR（ISSUE_N 自动落账 per-run env�
 - ❌ 删除文件或改 `.github/workflows/*` → 与用户确认。
 - ❌ **能力静默回退**：交付 diff 移除/替换既有用户可见能力（页面/组件/交互模式/入口/端点），且被移除能力既无迁移锚点、也无显式弃用裁决 → 拦截（§4.0 评审漏网时的交付前兜底；处置路径同 §4.0 该维度——补迁移或评论 @主管 裁决，不得静默带过）。删除文件护栏只看「文件」这一物理单位，本条看「能力」这一语义单位——整文件替换式重构必须先盘点删除面内的全部能力逐项归位。
 - ❌ 主版本号依赖升级 → 单独 issue、单独 run。
-- ❌ **worktree 进出只准走脚本**：`eval "$(node "$SKILL_DIR/enter-worktree.mjs")"` 进入、`--exit` 退出——路径一律取 per-run env 权威源；**通配符/目录名模式/字典序等任何猜测式定位严格禁止**（实证：glob 命中并行 run 工作树误写 + 主检出误删，FAULTS F-13）。同机并行 run 上限经 `IDD_MAX_PARALLEL` 参数化，未设 = 不限。
+- ❌ **worktree 进出只准走脚本**：`eval "$(node "$SKILL_DIR/claim/enter-worktree.mjs")"` 进入、`--exit` 退出——路径一律取 per-run env 权威源；**通配符/目录名模式/字典序等任何猜测式定位严格禁止**（实证：glob 命中并行 run 工作树误写 + 主检出误删，FAULTS F-13）。同机并行 run 上限经 `IDD_MAX_PARALLEL` 参数化，未设 = 不限。
 - ❌ force push、直推 `main`、`--no-verify`、`ai/` 前缀分支（本地钩子拦截）→ 禁止。**例外（脚本强制三条不变量）**：PR 冲突自愈对**本 run 自己的 PR 分支**经 `pushWithLease`（finalize 内部）或 `push-lease.mjs` CLI 的 `--force-with-lease` 重推被批准——①只推自分支显式 refspec；②lease 锚定期望远端 sha（被他人推进必败）；③默认分支（main/master/上游 HEAD 解析值）一律拒绝。绕开脚本裸敲 `git push --force`、对默认分支/他人分支的任何 force、直推 `main` 仍禁止。
 - ❌ 改写仓库结构（`git config core.bare` / `core.worktree`、把主检出转 bare、移动或重绑 `.git` 主注册项、对主检出做 `git worktree` 结构手术）→ 禁止。主检出保持普通工作树是「主目录 = 主管、worktree 开发」的物理前提——**严禁 bare**故障案例 F-1，详见 FAULTS.md）。init-run 每次入口 `isBareRepo()` 机检，命中 fail-fast；修复归人工（`git config core.bare false`），agent 绝不自动改写。
 - ❌ 在主检出做任何写操作（切分支、改/格式化文件、装依赖、跑 lint/test/build、生成产物）→ 禁止。**人机隔离**：主检出是主人的开发工作区，agent 的合法写面只有 run worktree、`.agents/logs/`（gitignored 主管状态区）与 GitHub（issue/PR/label）——agent 干活人审核，经 PR 交付，绝不现场改主人的工作区（实锤违例形态见 FAULTS.md F-2）。init-run 入口快照主检出（`captureMainCheckoutState()` → `<LOG_ROOT>/main-checkout-<RUN_ID>.json`，根经 `mainCheckoutRoot()` 解析）、cleanup.mjs 收尾比对（`diffMainCheckoutState()`），漂移写 boot log 留痕——人并行编辑亦计入，故**只记录不拦截**，裁决归人。用户明确要求动主检出时例外，须在 `$LOG` 记 `## 护栏豁免`。
@@ -198,7 +198,7 @@ eval "$OUT"    # LOG / BRANCH / WORKTREE_DIR（ISSUE_N 自动落账 per-run env�
 
 行文规则：issue 标题/正文、PR 标题摘要与描述、commit body、日志、评论一律**用户当前对话语种优先**——本次 run 由何种语言驱动，产物即用何种语言；无对话语种可依（纯 cron/调度器直跑）时回落仓库既有文档语种，仍不可判定则中文。commit 标题保留 Conventional Commits 英文骨架：`<type>(<scope>): <摘要>`（与 commit-msg 钩子规范一致）；代码、标识符、分支名保持英文。绝不叙述过程——只陈述交付了什么、为什么、下一步。数字优先于形容词：「PR, 12 files, +340 / −80」而不是「做了一些改动」。
 
-**收尾后 cwd 归位（多调用驱动强制）**：finalize/cleanup 删除 worktree 后，agent 必须立刻 `eval "$(node "$SKILL_DIR/enter-worktree.mjs" --exit)"` 回主检出（§0 cwd 铁律；若 worktree/env 已回收则 fallback `cd <主检出绝对路径>`），再进行后续任何 Bash 调用与对话收尾——cwd 残留会让下一轮整个 agent 失去执行能力。
+**收尾后 cwd 归位（多调用驱动强制）**：finalize/cleanup 删除 worktree 后，agent 必须立刻 `eval "$(node "$SKILL_DIR/claim/enter-worktree.mjs" --exit)"` 回主检出（§0 cwd 铁律；若 worktree/env 已回收则 fallback `cd <主检出绝对路径>`），再进行后续任何 Bash 调用与对话收尾——cwd 残留会让下一轮整个 agent 失去执行能力。
 
 **面向用户的分类报告（每次 run 的对话回复末尾强制）**：run 总结不得用纯文本流水账——按处置结果**分类表格**呈现，让主管扫一眼即知全貌（细节留给 issue/PR 正文与 `$LOG`，表格只做导航）：
 
@@ -215,7 +215,7 @@ eval "$OUT"    # LOG / BRANCH / WORKTREE_DIR（ISSUE_N 自动落账 per-run env�
 **收尾**（单行总结 → 小节校验 → 指标块，按此顺序）：
 
 ```bash
-node "$SKILL_DIR/idd.mjs" finalize-log "$LOG" "${N:-gov}" \
+node "$SKILL_DIR/cli/idd.mjs" finalize-log "$LOG" "${N:-gov}" \
   "📋 #${N:-gov} → <type>(<scope>) PR #<M|-> | AC <n>/<n> green | 遗留 <count>"
 ```
 

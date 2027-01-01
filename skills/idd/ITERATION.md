@@ -6,7 +6,7 @@
 
 ## 9. 自我迭代（skill 自身的缺陷由循环自己修）
 
-skill 及其脚本（`scripts/*.mjs`、`templates/*`、本文）在 run 中暴露缺陷时，按**发现时机**分两条路径处理：
+skill 及其脚本（`scripts/**/*.mjs`、`templates/*`、本文）在 run 中暴露缺陷时，按**发现时机**分两条路径处理：
 
 ### 9.1 mid-run 发现（agent 自己处理 + 不拦截 run）——**优先**
 
@@ -26,11 +26,11 @@ skill 及其脚本（`scripts/*.mjs`、`templates/*`、本文）在 run 中暴�
 
 1. **file defect**：走 `file-defect.mjs` 落账为独立 issue（独立跟踪，不挤占当前 issue 槽位）：
    ```bash
-   node "$SKILL_DIR/file-defect.mjs" "fix(skills): idd <一句话缺陷>" "<2-4 个区分性关键词>" "<正文：证据（命令+输出/文件:行号）、期望行为、修复建议>"
+   node "$SKILL_DIR/issue/file-defect.mjs" "fix(skills): idd <一句话缺陷>" "<2-4 个区分性关键词>" "<正文：证据（命令+输出/文件:行号）、期望行为、修复建议>"
    ```
    脚本按关键词查 open issue：file 去重走 fuzzy 匹配（关键词与标题的 token 交集 ≥ min(3, 关键词 token 数)，#621——容忍各 agent 关键词集漂移）→ 命中最老 issue 追加「复现+1」评论不新建（`duplicate: #N`）；无命中 → 建新（`created: #N`）。
 2. **不在 $LOG 写 `## 拦截`**——这是流程的硬区分点：拦截 = 退 run；mid-run 修复 = 继续 run。
-3. **agent 直接 patch 脚本**：patch 落点 = **run worktree 内的脚本副本** `$WORKTREE_DIR/.agents/skills/idd/scripts/*.mjs`——**严禁改主检出路径下的副本**（§7 人机隔离/#875：那是主人的工作区，实测 mid-run patch 曾以未提交脏改动形态落在主人 `git status` 里）。改完跑 `node --test "$WORKTREE_DIR/.agents/skills/idd/scripts/<file>.test.mjs"` 验证；本 run 后续要调用已 patch 的脚本，一律用 `$WORKTREE_DIR` 下的路径（worktree 基于 upstream/main，若与主检出副本版本有差异，以 worktree 副本语义为准并在 PR 描述注明）。修复经本 PR 合并后，未来 run 才拿到新脚本；治理 run 或其他无 worktree 场景先按 §5 建轻量 worktree 再 patch——**没有任何例外允许改主检出**。
+3. **agent 直接 patch 脚本**：patch 落点 = **run worktree 内的脚本副本** `$WORKTREE_DIR/.agents/skills/idd/scripts/**/*.mjs`——**严禁改主检出路径下的副本**（§7 人机隔离/#875：那是主人的工作区，实测 mid-run patch 曾以未提交脏改动形态落在主人 `git status` 里）。改完跑 `node --test "$WORKTREE_DIR/.agents/skills/idd/scripts/<file>.test.mjs"` 验证；本 run 后续要调用已 patch 的脚本，一律用 `$WORKTREE_DIR` 下的路径（worktree 基于 upstream/main，若与主检出副本版本有差异，以 worktree 副本语义为准并在 PR 描述注明）。修复经本 PR 合并后，未来 run 才拿到新脚本；治理 run 或其他无 worktree 场景先按 §5 建轻量 worktree 再 patch——**没有任何例外允许改主检出**。
 4. **从中断点继续**：fix 应用后，回到抛错的那一步重跑（pick-issue 重跑 / claim 重跑 / guard 重跑），不再退 run。
 5. **同 PR 或独立 PR（agent 决定）**：fix + feature work 同 PR 便于一次性合并；分 PR 便于评审粒度更细——二选一，PR 描述注明。
 6. **关 defect issue**：fix PR 合并后 `gh issue close <defect-N> --comment "🤖 AI 修复：PR #<M>，commit <sha>"`。
@@ -52,7 +52,7 @@ skill 及其脚本（`scripts/*.mjs`、`templates/*`、本文）在 run 中暴�
    命令、关键词约定与 fuzzy 去重语义同 §9.1 步骤 1（#1851 去重：双入口曾全文重复，漂移温床）；--sweep 关单路径保持严格全关键词命中 + dry-run 先行不变。
 3. 在 `$LOG` 记 `## skill-defect: <issue #N（或 duplicate:#N）>`，随运行日志留痕。
 
-**修复**：下一次 `/idd` 照常从领取池认领该 issue——修复 run 就是普通的认领 run（分支 `fix/skills-<slug>`、PR 走 §6、review 走 §4.0 origin/ai 强制自审路径）。skill 的修改与其他代码同权：过 guard、同 PR 更新本文的契约描述、PR 描述注明改了哪些调用点。**修复 run 在 PR 合并后清扫重复**：`node "$SKILL_DIR/file-defect.mjs" --sweep <N> "<同款关键词>"`（dry-run 打印 `would close` 清单，核对无误后加 `--confirm` 执行关闭）——泛词误伤防护：关键词须全部命中且 dry-run 先行。
+**修复**：下一次 `/idd` 照常从领取池认领该 issue——修复 run 就是普通的认领 run（分支 `fix/skills-<slug>`、PR 走 §6、review 走 §4.0 origin/ai 强制自审路径）。skill 的修改与其他代码同权：过 guard、同 PR 更新本文的契约描述、PR 描述注明改了哪些调用点。**修复 run 在 PR 合并后清扫重复**：`node "$SKILL_DIR/issue/file-defect.mjs" --sweep <N> "<同款关键词>"`（dry-run 打印 `would close` 清单，核对无误后加 `--confirm` 执行关闭）——泛词误伤防护：关键词须全部命中且 dry-run 先行。
 
 **例外**：脚本的 typo 级小修（错别字、注释）不值得一个 run 的，记入 `docs/prod/deferred.md` 双轨池，由 governance run 批量处理。
 
@@ -65,9 +65,9 @@ skill 及其脚本（`scripts/*.mjs`、`templates/*`、本文）在 run 中暴�
 
 ## 10. 手动清理触发（clean.mjs）
 
-主 run 之外的**一次性手动触发**清理——补 §1 兜底覆盖不到的场景。**不跑 cron、不写 schedule**——按需手动 `node .agents/skills/idd/scripts/clean.mjs` 触发。
+主 run 之外的**一次性手动触发**清理——补 §1 兜底覆盖不到的场景。**不跑 cron、不写 schedule**——按需手动 `node .agents/skills/idd/scripts/recover/clean.mjs` 触发。
 
-**覆盖的 4 类场景**（详情见 `scripts/clean.mjs` 顶部决策矩阵注释）：
+**覆盖的 4 类场景**（详情见 `scripts/recover/clean.mjs` 顶部决策矩阵注释）：
 
 1. **PR 已 merged 但 issue 漏关**——§1.2 漏检兜底
 2. **跨机 agent 中断卡住的 issue**——人工 claim 仍在、推进停滞（#1346：takeover 前做分支活性旁证——该 agent 的 run-id 相关远端分支 <2h 内有 push 即视为 run 存活，推迟接管防撞车）
@@ -78,7 +78,7 @@ skill 及其脚本（`scripts/*.mjs`、`templates/*`、本文）在 run 中暴�
 
 | 形态 | 行为 |
 |---|---|
-| `node scripts/clean.mjs` | 扫描 + 决策 + 自动动作；输出 clean 日志 |
+| `node scripts/recover/clean.mjs` | 扫描 + 决策 + 自动动作；输出 clean 日志 |
 | 被 `import`（含测试） | 直跑守卫拦截，只导出 `clean` / `countReminders` / `lastReminderAt` |
 
 **5 维边界**（与主 run 隔离）：
@@ -91,7 +91,7 @@ skill 及其脚本（`scripts/*.mjs`、`templates/*`、本文）在 run 中暴�
 | 锁 | §3.1 per-run | 不用 |
 | 领取池影响 | pick-issue 池 | 不入池——takeover 后下次主 run 自然 pick |
 
-**决策矩阵**详见 `scripts/clean.mjs` 顶部注释。**本机已知 agents** 落 `.agents/skills/idd/temp/state/known-agents.local.json`（gitignore 排除）。**自身缺陷**走 §9 file-defect 流程。
+**决策矩阵**详见 `scripts/recover/clean.mjs` 顶部注释。**本机已知 agents** 落 `.agents/skills/idd/temp/state/known-agents.local.json`（gitignore 排除）。**自身缺陷**走 §9 file-defect 流程。
 
 ## 文档纪律（自进化硬约束——违反即回滚该次文档改动）
 

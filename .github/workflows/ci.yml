@@ -22,4 +22,4 @@ jobs:
         with:
           node-version: 22
       - name: Run idd tests
-        run: node --test skills/idd/scripts/*.test.mjs
+        run: find skills/idd/scripts -name '*.test.mjs' -print0 | xargs -0 node --test

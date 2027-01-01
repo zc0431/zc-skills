@@ -7,12 +7,12 @@
 
 ## 5. 治理模式（领取池为空）
 
-治理 run 绝不碰本地文件锁（§3.1）、绝不认领领取池 issue，因此可与同机的认领 run 并行；但**工作面与认领 run 同规——一次性 run worktree**（§7 人机隔离/#875：巡检命令 `pnpm lint/test/audit` 与文档修改一律不落主检出，主人本地开发不被打断）。**干净主检出上拿 worktree 的唯一入口**：init-run 带 `--worktree` 标志（#66/L11——`node "$SKILL_DIR/idd.mjs" init --worktree`；脏树/非 main 分支时 init-run 本就自动建，干净树上靠该标志强制；§7 禁手工 `git worktree`，入口必须脚本化）。**init 只装配 worktree，不安装依赖**；治理 run 在首个依赖命令前必须显式执行 `node "$SKILL_DIR/idd.mjs" install`。治理产出的**纯文档修改**（`docs/prod/` 状态同步、迁移、勘误）在治理 worktree 建分支——命名 `chore/docs-<date>-<slug>-${RUN_ID}`（遵守 §3 的类型前缀规范，禁用 `ai/`）——经 §6 的 PR 流程交付，不需要 §3 的认领。**治理 run 交付文档 PR 时 deliver 不得传 finding issue 号**——传非数字占位 `gov`（`PR_N=$(node "$SKILL_DIR/idd.mjs" deliver gov "<chore/docs…标题>" "$LOG")`）；deliver 对数字目标做 ISSUE_N 一致性校验（#1089）：治理 run 传任何数字 N 一律 fail-fast，防 `Closes` 强注令 finding 开单即关。**严禁在主检出建分支或改文件**——旧规「在当前检出建分支」作废（#875 实锤：切走主人分支、弄脏主人工作区的直接违例）。
+治理 run 绝不碰本地文件锁（§3.1）、绝不认领领取池 issue，因此可与同机的认领 run 并行；但**工作面与认领 run 同规——一次性 run worktree**（§7 人机隔离/#875：巡检命令 `pnpm lint/test/audit` 与文档修改一律不落主检出，主人本地开发不被打断）。**干净主检出上拿 worktree 的唯一入口**：init-run 带 `--worktree` 标志（#66/L11——`node "$SKILL_DIR/cli/idd.mjs" init --worktree`；脏树/非 main 分支时 init-run 本就自动建，干净树上靠该标志强制；§7 禁手工 `git worktree`，入口必须脚本化）。**init 只装配 worktree，不安装依赖**；治理 run 在首个依赖命令前必须显式执行 `node "$SKILL_DIR/cli/idd.mjs" install`。治理产出的**纯文档修改**（`docs/prod/` 状态同步、迁移、勘误）在治理 worktree 建分支——命名 `chore/docs-<date>-<slug>-${RUN_ID}`（遵守 §3 的类型前缀规范，禁用 `ai/`）——经 §6 的 PR 流程交付，不需要 §3 的认领。**治理 run 交付文档 PR 时 deliver 不得传 finding issue 号**——传非数字占位 `gov`（`PR_N=$(node "$SKILL_DIR/cli/idd.mjs" deliver gov "<chore/docs…标题>" "$LOG")`）；deliver 对数字目标做 ISSUE_N 一致性校验（#1089）：治理 run 传任何数字 N 一律 fail-fast，防 `Closes` 强注令 finding 开单即关。**严禁在主检出建分支或改文件**——旧规「在当前检出建分支」作废（#875 实锤：切走主人分支、弄脏主人工作区的直接违例）。
 
 ```bash
 LOG="$LOG_ROOT/$(date -u +%Y-%m-%d)/gov-${RUN_ID}.md"; mkdir -p "$(dirname "$LOG")"
-LENS=$(node "$SKILL_DIR/idd.mjs" governance-preflight)   # 输出 0-6
-# 巡检命令清单见 governance-preflight.mjs 头部注释；finding 去重：node "$SKILL_DIR/idd.mjs" governance-preflight --dedup "<keywords>"（退出码 0=唯一可开）
+LENS=$(node "$SKILL_DIR/cli/idd.mjs" governance-preflight)   # 输出 0-6
+# 巡检命令清单见 governance-preflight.mjs 头部注释；finding 去重：node "$SKILL_DIR/cli/idd.mjs" governance-preflight --dedup "<keywords>"（退出码 0=唯一可开）
 # #1094 治理互斥守卫：preflight 先查 upstream open PR 中 head 前缀 chore/docs- 的治理 PR，命中即退出码 2 + stderr `governance-busy`（PR 清单）——
 #   agent 收到后照常写 gov 日志、记 `## 交付: none — exit clean（governance-busy，见 PR 链接）` 早退，不做重复巡检；gh 查询失败 fail-open 放行。
 ```
@@ -37,7 +37,7 @@ LENS=$(node "$SKILL_DIR/idd.mjs" governance-preflight)   # 输出 0-6
 
 每个透镜单次 run 开 ≤ 3 个 issue；LENS=6 的状态漂移还要顺手改对应业务 `prd.md` 并在 issue 中注明（走 §6 文档 PR）；README 部分**不顺手改**——按本节攒批规则评论记账到 readme-backlog issue。**每个发现开 issue 前先去重**（`governance-preflight.mjs --dedup`，非零=已存在，跳过并记日志 `dedup: finding '<name>' already tracked`）。finding 用 `templates/finding-issue.md` 模板（或 `.github/ISSUE_TEMPLATE/finding.md`）。治理发现由 agent 提出——一律 `--label "origin/ai"`（§3.4 的自审 + 通知规则同样适用）。
 
-**每次 run 叠加资深工程师巡检（强制）**：先执行 `node "$SKILL_DIR/idd.mjs" install` 确保组件依赖就绪，再运行项目配置的验证/审计命令；无 `.agents/idd.json` 时沿用 `pnpm lint --max-warnings=0`、`pnpm test -- --coverage`、`pnpm audit --audit-level=high`。TODO/FIXME/HACK grep 照常执行（命令清单见 `scripts/governance-preflight.mjs` 注释）。
+**每次 run 叠加资深工程师巡检（强制）**：先执行 `node "$SKILL_DIR/cli/idd.mjs" install` 确保组件依赖就绪，再运行项目配置的验证/审计命令；无 `.agents/idd.json` 时沿用 `pnpm lint --max-warnings=0`、`pnpm test -- --coverage`、`pnpm audit --audit-level=high`。TODO/FIXME/HACK grep 照常执行（命令清单见 `scripts/governance/governance-preflight.mjs` 注释）。
 
 **README 总文档攒批（#1435，#453 单写者的攒批形态）**：治理 run 是 `docs/prod/README.md` 的**唯一写者**，但**不再每 run 落盘**——改为「评论记账 → 阈值触发单 PR 批量落盘」，消灭轻量化增量巡只补记 1 笔也开完整 docs PR 的噪音：
 
@@ -109,12 +109,12 @@ docs/prod/
 | §4 claim run（功能类） | 动代码前读该业务 `spec.md` 与 `prd.md` 核对流程与状态，新场景先补进矩阵再实现；测试与矩阵行一一对应。实现后**同 PR 更新**三件套（变更条目入 `prd.md` 状态段；不碰 README——见 4.A 步骤 6 / #453 单写者） |
 | §4 claim run（bugfix 类） | 修复后核对 `spec.md`「边界与异常」是否写漏了该场景；漏了就补，不许只改代码 |
 | §5 治理 run（每次） | README 攒批记账（评论到 readme-backlog issue，#1435）+ 达混合阈值时单 PR 落盘 + `prod-consistency.mjs` 校验 |
-| §5 LENS=6 | 双向对齐（状态虚标/遗漏/`reject` 复辟）+ README 链接有效性 + deferred 储备池回顾 + bootstrap/迁移 + 根 README 引用核对 + **agent 入口文档锚点核对**（见下节）；跑 `scripts/prod-consistency.mjs` |
+| §5 LENS=6 | 双向对齐（状态虚标/遗漏/`reject` 复辟）+ README 链接有效性 + deferred 储备池回顾 + bootstrap/迁移 + 根 README 引用核对 + **agent 入口文档锚点核对**（见下节）；跑 `scripts/governance/prod-consistency.mjs` |
 | §1 / §6.4（关闭前） | 关 issue 前核对 `prd.md` 状态已落到 `done`（或 wip + 遗留清单）——文档没同步就不许关（README 表行漂移归治理 run，不阻塞关闭） |
 | 任何 run 的 §4.0 | 该业务 `spec.md`/`tech.md` 是评审依据（见 §4.0） |
 | **任何 run（§4 步骤 6 与 §5 治理时）** | **agent 入口文档锚点检查**（见下节）——缺失即本 run 自动补齐，不等专门的 run |
 
-一致性检查脚本：`node "$SKILL_DIR/prod-consistency.mjs"`（状态标记 + 链接有效性 + 场景 ID ↔ 测试标记双向对账（#1751）自动查；代码锚点与 reject 复辟按脚本内注释由 agent grep 抽查）。
+一致性检查脚本：`node "$SKILL_DIR/governance/prod-consistency.mjs"`（状态标记 + 链接有效性 + 场景 ID ↔ 测试标记双向对账（#1751）自动查；代码锚点与 reject 复辟按脚本内注释由 agent grep 抽查）。
 
 ### 5.2 agent 入口文档锚定（CLAUDE.md / AGENTS.md 自适应注入）
 
@@ -122,11 +122,11 @@ docs/prod/
 
 **注入目标**：脚本直接探测仓库根固定文件名 `AGENTS.md` / `CLAUDE.md`，有则注入、都有都注入、都没有跳过（exit 0 记 skipped，不造文件）。其他入口形态暂不考虑。
 
-**幂等锚**：注入文本固化在 `scripts/anchor-entry-docs.mjs`（agent 不手写、不消耗 token 判断），脚本处理三态——标记存在且与固定块一致 → 不动；块内漂移 → 原地替换（块外一字不碰）；标记缺失 → 追加文件末尾。标记不成对 → exit 1 报残缺，人工清理后重跑。块文本四要素：docs/prod 路径、三件套职责、冲突以 prd.md 为准、README 总地图链接（模板只引用 `docs/prod/` 这一本 skill 自有约定，§9.1 红线禁项目特定路径）。
+**幂等锚**：注入文本固化在 `scripts/governance/anchor-entry-docs.mjs`（agent 不手写、不消耗 token 判断），脚本处理三态——标记存在且与固定块一致 → 不动；块内漂移 → 原地替换（块外一字不碰）；标记缺失 → 追加文件末尾。标记不成对 → exit 1 报残缺，人工清理后重跑。块文本四要素：docs/prod 路径、三件套职责、冲突以 prd.md 为准、README 总地图链接（模板只引用 `docs/prod/` 这一本 skill 自有约定，§9.1 红线禁项目特定路径）。
 
 ```bash
 # 在 run worktree 根执行；改动随本 run 的功能/治理 PR 交付
-node "$SKILL_DIR/anchor-entry-docs.mjs" "$PWD"   # 输出 <injected|updated|ok|skipped|error>: <file>；error/残缺非零退出
+node "$SKILL_DIR/governance/anchor-entry-docs.mjs" "$PWD"   # 输出 <injected|updated|ok|skipped|error>: <file>；error/残缺非零退出
 ```
 
 **检查时机**（一次脚本调用的代价）：§4.A 步骤 6 / §4.B 同步业务文档时随功能 PR；§5 治理 run 每次随治理 docs PR；LENS=6 列入巡检。
