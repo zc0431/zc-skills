@@ -7,6 +7,9 @@
 | 文件 | 职责 | 调用章节 |
 |---|---|---|
 **runBranchGuard + deleteRunBranch + staleRunBranches + sweepStaleEnvFiles（#1139 run 闭环清理：run 分支三重守卫/本地分支回收/孤儿分支兜底候选/陈旧 per-run env 清扫）**、**startHeartbeat/heartbeatTarget（#1135 长任务心跳：detached watcher 旁路写 `<LOG_ROOT>/<UTC 日>/heartbeat-<AGENT_ID>.md`（不是 boot log）——spawnSync 阻塞事件循环期间观察者可区分慢与死；createRunWorktree install 与 guard verify-loop 已接入）**、**runAsync/mapPool/ghPool/ghJSONAsync/ghJSONLAsync/claimEventsAsync（#1150 进程内 gh 并发原语：限并发有序 map，默认 4、`IDD_GH_CONCURRENCY` 覆盖；只并发跨 issue 独立读查询，对 GitHub 的写操作不进池——防 secondary rate limit；池内严禁 spawnSync 系调用——会阻塞事件循环把并发串行化）** | 各脚本 import |
+| `scripts/idd.mjs` | 单一 CLI 入口：config/init/pick/claim/install/verify/deliver/finalize/cleanup 等阶段命令；底层脚本保留兼容 | 全流程 |
+| `scripts/config.mjs` | `.agents/idd.json` 加载、校验、自动发现多栈组件、运行时配置映射 | CLI / install / verify |
+| `scripts/install-plan.mjs` | 组件化安装计划与 readiness 检查；Node/Python/Rust/Go 各自验证 | §3.6 / §4.A |
 | `scripts/init-run.mjs` | 前置检查（含 #874 严禁 bare 机检）、身份锚点（AGENT_ID/RUN_ID + #730 DEV_ID 派生自 git user.name）、限流、gh 自举、脏树/WIP worktree 兜底、#875 主检出快照落盘 | §0 |
 | `scripts/recovery-sweep.mjs` | 孤儿认领清扫 + 合并未关补扫（#918：close-candidate 输出时 stripClaimLabels 摘锁类认领标签，keepInProgress 防关单前窗口回流领取池；#1139：close-candidate 顺手回收 merged PR head 的本地 run 分支；#1150：per-issue timeline/判定读链 mapPool 并发预取，写阶段仍串行）+ #1145 锁活性回收守卫（findLiveGuard）+ §1.5b 陈旧 per-run env 清扫 + §1.6 孤儿 run 分支兜底（#1139） | §1 |
 | `scripts/pick-issue.mjs` | 领取池排序、—target 解析、已交付未关单去重（#463，批量 merged PR 关闭引用 ∩ 候选集）、父 umbrella 门控（#511）、#731 归属快筛（ownershipAllows/seriesLockBlocked，不符跳过/点名拦截）；#1245 起池查询单次 list 本地分区（partitionTiers）+ 门控懒评估（pickFirstEligible——本地谓词先筛、GraphQL 门控只对即将选中者求值，典型 0~2 次调用）；#1150 起候选门控/层查询/text-match 评估经 mapPool 并发（语义不变，读路径墙钟 ≈ 最慢单查询） | §2 |

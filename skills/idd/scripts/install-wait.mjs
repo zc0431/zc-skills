@@ -30,7 +30,7 @@ function main() {
       if (pidText && Number.isFinite(pid)) { try { process.kill(pid, 0); alive = true } catch (e) { alive = e?.code === 'EPERM' } }
       if (Date.now() - t0 > graceMs && !alive) {
         const who = pidText ? `（pid=${pidText}）已死` : ' pid 无记录（spawn 未落 pidfile）'
-        const msg = `install-wait 提前失败：sidecar ${Math.round((Date.now() - t0) / 1000)}s 未出现且 install-bg${who}——疑似 spawn 失败/启动崩溃；请在 worktree 内手动 pnpm install（同步回退）或重新 claim。sidecar: ${sidecar}`
+        const msg = `install-wait 提前失败：sidecar ${Math.round((Date.now() - t0) / 1000)}s 未出现且 install-bg${who}——疑似 spawn 失败/启动崩溃；请在 worktree 内执行 idd install（同步回退）或重新 claim。sidecar: ${sidecar}`
         // #1432：失败证据落运行日志——stderr 会被调用方吞掉，无痕失败无法事后排障
         try { appendFileSync(LOG, `- [${new Date().toISOString()}] ${msg}\n`) } catch { /* 尽力留痕 */ }
         console.error(msg)

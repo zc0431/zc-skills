@@ -3,10 +3,10 @@
 //      node --test .agents/skills/idd/scripts/guard.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isRedOutput, runVerifyAttempts, svelteConfigDirs, parseTddRedArgs, verifyOkLine, verifyFailLine } from './guard.mjs'
+import { isRedOutput, resolveConfiguredVerify, runVerifyAttempts, runVerifyCommands, svelteConfigDirs, parseTddRedArgs, verifyOkLine, verifyFailLine } from './guard.mjs'
 const HOST_PKG = existsSync(new URL('../../../../package.json', import.meta.url))
 
 
@@ -185,4 +185,41 @@ test('verifyFailLine: 含失败任务、错误尾、sidecar 路径（#44 stderr 
   assert.match(line, /TS1234/)
   assert.match(line, /verify-typecheck-3\.log/)
   assert.match(line, /RED/, '摘要须含显著 RED 标志——扫日志的人话一眼定位')
+})
+
+test('resolveConfiguredVerify: 读取项目级与组件级验证命令', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'guard-config-'))
+  try {
+    mkdirSync(join(dir, '.agents'))
+    writeFileSync(join(dir, '.agents', 'idd.json'), JSON.stringify({
+      version: 1,
+      components: [{ name: 'api', path: 'api', install: 'uv sync --frozen', ready: "uv run python -c 'import sys'", verify: ['uv run pytest'] }],
+      verify: ['node --test scripts/*.test.mjs'],
+      runtime: {},
+    }))
+    const resolved = resolveConfiguredVerify(dir, {})
+    assert.equal(resolved.configured, true)
+    assert.deepEqual(resolved.commands, [
+      { command: ['node', '--test', 'scripts/*.test.mjs'], cwd: dir },
+      { command: ['uv', 'run', 'pytest'], cwd: join(dir, 'api') },
+    ])
+    writeFileSync(join(dir, '.agents', 'idd.json'), JSON.stringify({ version: 1, components: [], verify: [], runtime: {} }))
+    assert.equal(resolveConfiguredVerify(dir, {}).configured, true)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('runVerifyCommands: 配置命令按组件 cwd 执行且失败可重试', () => {
+  const calls = []
+  let fail = true
+  const result = runVerifyCommands((file, args, opts) => {
+    calls.push({ command: [file, ...args], cwd: opts.cwd })
+    if (fail) { fail = false; return { ok: false, status: 1, stdout: '', stderr: 'first failure' } }
+    return { ok: true, status: 0, stdout: '', stderr: '' }
+  }, [
+    { command: ['uv', 'run', 'pytest'], cwd: '/repo/api' },
+    { command: ['node', '--test', 'scripts/*.test.mjs'], cwd: '/repo' },
+  ], { attempts: 2 })
+  assert.equal(result.ok, true)
+  assert.equal(result.attempts, 2)
+  assert.deepEqual(calls[0], { command: ['uv', 'run', 'pytest'], cwd: '/repo/api' })
 })

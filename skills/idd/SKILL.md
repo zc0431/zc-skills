@@ -49,18 +49,34 @@ description: 注册斜杠命令 /idd——面向任意仓库的无人值守、�
 
 ---
 
+## CLI 与项目配置
+
+所有阶段统一经 `scripts/idd.mjs` 调用；底层脚本保留给兼容与测试，LLM 不再记忆分散的脚本名。
+
+```bash
+node "$SKILL_DIR/idd.mjs" config init   # 生成 .agents/idd.json
+node "$SKILL_DIR/idd.mjs" config show   # 查看解析后的配置
+node "$SKILL_DIR/idd.mjs" config check  # 校验组件与依赖就绪
+node "$SKILL_DIR/idd.mjs" install       # 按组件安装
+node "$SKILL_DIR/idd.mjs" verify        # 按配置验证
+```
+
+`init` 的脏树/WIP worktree 兜底只负责装配，不重复安装依赖；claim 会启动组件化后台安装，治理或复用路径在首个依赖步骤前显式执行 `idd install`。
+
+项目级 `.agents/idd.json` 只描述组件路径、install/ready/verify 命令和运行上限；构建细节仍留在 package manifest、pyproject、Makefile 等项目原有文件中。完整配置与 LLM 填写规则见 **[CONFIG.md](./CONFIG.md)**。
+
 ## 0. 启动（每次 run；批量模式下每 i 都跑完整 init-run——详见「批量执行契约」第 1 条）
 
 **批量模式 agent 责任**（IDD_COUNT 落地后）：agent 在 `/idd —count N` 入口处 export `IDD_BATCH_I=1` `IDD_BATCH_N=N`；**每 i 起点**（切换 i 前）`export IDD_BATCH_I=$((当前+1))`，再 `eval "$OUT"` 触发 init-run。init-run 自动透传到 per-run env 文件，下一次调用恢复 i 的 BATCH_I 值——bash 用 `eval "$(node "$SKILL_DIR/dump-sh.mjs" idd-env-$RUN_ID.json)"`，PowerShell 用 `Get-Content idd-env-$RUN_ID.json -Raw | ConvertFrom-Json | %{ Set-Item "Env:$($_.Name)" $_.Value }`（JSON 格式 + per-run 权威源）。
 
 ```bash
 # init-run 必须字面路径调用（SKILL_DIR 由它导出；cd 进 worktree 后相对路径失效）。两步走防吞早退退出码：
-OUT=$(node .agents/skills/idd/scripts/init-run.mjs) || exit 1
+OUT=$(node .agents/skills/idd/scripts/idd.mjs init) || exit 1
 eval "$OUT"
 idd_cleanup() { [ -n "${LOCK:-}" ] && rm -rf "$LOCK"; }
 trap idd_cleanup EXIT
 [ -n "$WORKTREE_DIR" ] && eval "$(node "$SKILL_DIR/enter-worktree.mjs")"
-node "$SKILL_DIR/cleanup.mjs" "$LOCK" "$WORKTREE_DIR"   # run 结束幂等收尾
+node "$SKILL_DIR/idd.mjs" cleanup "$LOCK" "$WORKTREE_DIR"   # run 结束幂等收尾
 ```
 
 收尾守卫（红灯 ≠ 工作作废）：`guard.mjs verify-loop` 连红 3 轮拦截退出时会落 per-run 红灯标记（`<LOG_ROOT>/verify-red-<RUN_ID>`）；cleanup.mjs 看到标记即**拒绝收尾**（锁与 worktree 都保留——verify 3 次仍红按 §6.4 属本 diff 继续修，worktree 留给自愈/下 run 接手/§1.3 mtime 兜底）。所有回收路径（cleanup/finalize/sweep）删除 worktree 前都会把未提交 diff 存档到 `<LOG_ROOT>/orphan-diff-<RUN_ID>.patch`，未跟踪与二进制文件整拷贝到 `<LOG_ROOT>/orphan-untracked-<RUN_ID>/`（预算 `IDD_ORPHAN_ARCHIVE_BUDGET_MB`，默认 100MB）。确认红灯工作确实作废时，设 `IDD_CLEANUP_FORCE=1` 重跑 cleanup 显式覆盖。**不要**在 verify 红灯后直接调 cleanup 收尾——红灯 ≠ 工作作废（实录事故：40 分钟未提交工作连 worktree 一起被删，见 FAULTS.md）——等 PR 交付后 finalize 终态收尾。
@@ -72,7 +88,7 @@ node "$SKILL_DIR/cleanup.mjs" "$LOCK" "$WORKTREE_DIR"   # run 结束幂等收尾
 
 脚本职责：前置检查（**严禁 bare 机检**——`isBareRepo()` 命中即 fail-fast 见 §7、fetch upstream/origin、`gh` 自举+登录检查、仓库确认、local git 身份覆盖检查——local 覆盖 global 真人身份即 fail-fast 指引人工移除，不自动改写）、生成 `AGENT_ID`/`RUN_ID`/`START_TIME` 并 export、限流检查（<50 余量则写 boot log 早退）、**主检出快照**（人机隔离——`captureMainCheckoutState()` 落盘 `<LOG_ROOT>/main-checkout-<RUN_ID>.json`，cleanup.mjs 收尾 `diffMainCheckoutState()` 比对漂移，见 §7）。**脏树不退出、绝不自动 stash**：脚本会把本次 run 迁入基于 `upstream/main` 的一次性 worktree（输出 `WORKTREE_DIR` 非空时，调用方 `cd` 进去——分支 ref 保留，日志/锁仍写主检出的 `$LOG_ROOT`）。这是**所有 run** 的脏树/WIP 兜底；认领 run 的 worktree 隔离另由 §3.5 保障——干净树时在那里新建 run worktree，脏树时直接复用这里迁入的；装配出口自检（.git 文件 + worktree list 注册 + 根 manifest——半装配先清理残骸原地重试一次，重试仍失败才 stage 失败回收，不流入调用方）；装配器全程剥 GIT_* 管道变量（并行 run 的 GIT_DIR/GIT_WORK_TREE 残留会把 add/install 劫持到别仓/半装配态）；claim 成功路径另有消费方视角边界断言兜底。**worktree 自动 cleanup 由 init-run.mjs / finalize.mjs 的 exit handler 兜底**（claim §3.5 失败路径同理；init-run 侧仅在**失败退出**时回收；finalize 侧仅在**合并后的终态**时回收（issue 关闭或打 `delivered`，两者同为终态）——pending/CI 红灯路径 run 未结束不回收，终态外的回收归 cleanup.mjs 幂等收尾，孤儿兜底归 §1.3）——极端情况（进程被 kill/SIGKILL/OOM）由 §1.3 孤儿扫描兜底，cron 可选（陈锁清理 cron 已覆盖）。`upstream` = 真仓（默认由 `gh repo view` 取 `nameWithOwner`；origin 可能是 fork，不作 rebase/PR 基准）。
 
-共用函数（writeBootLog / releaseClaim / winningLabel / claimEvents / assertGitIdentity（ 身份覆盖检测）等）在 `scripts/lib.mjs`，各脚本自行 import；父 shell 需要释放认领时调 `node "$SKILL_DIR/release.mjs" <N> "<原因>"`。
+共用函数（writeBootLog / releaseClaim / winningLabel / claimEvents / assertGitIdentity（ 身份覆盖检测）等）在 `scripts/lib.mjs`，各脚本自行 import；父 shell 需要释放认领时调 `node "$SKILL_DIR/idd.mjs" release <N> "<原因>"`。
 
 只读一次以获取上下文（run 中途不要重读）：`CLAUDE.md`（项目约定）、`docs/git-workflow.md`（GitHub Flow——分支/PR/三层门禁，run 的 git 行为基准）、`<全局 PRD 文件名>.md`（产品方向）、`<全局技术栈文件>.md`（工具与依赖）、`docs/specs/`（选中 issue 引用的那些）、`docs/prod/README.md`（§5.1：选中 issue 涉及哪个业务域就读该业务三件套）。
 
@@ -81,7 +97,7 @@ node "$SKILL_DIR/cleanup.mjs" "$LOCK" "$WORKTREE_DIR"   # run 结束幂等收尾
 每次 run 必跑（`recovery-sweep.mjs` 一次完成 §1.1–§1.6 全部分段：孤儿认领释放、merged-PR 补关候选、孤儿 worktree/快照/env/分支清扫——分段细则与事故史见 **[RECOVERY.md](./RECOVERY.md)** 拆册，出现 `close-candidate` 清单或 sweep 异常时加载）：
 
 ```bash
-node "$SKILL_DIR/recovery-sweep.mjs"
+node "$SKILL_DIR/idd.mjs" recover
 ```
 
 **agent 侧唯一决策点**：输出 `close-candidate: issue #N merged-PR #M` 时，逐条核对 AC（PR 描述验收清单 + 抽查 main 实现）+ 确认 `docs/prod/<biz>/prd.md` 状态已同步，**核对通过才 `gh issue close`**；不过（遗留未决）改打 `delivered` 留主管。合并不等于验收通过——绝不为清领取池而强关。配对只认 PR body 的 `Closes/Fixes/Resolves #N`，纯提及不算交付关系。
@@ -89,17 +105,17 @@ node "$SKILL_DIR/recovery-sweep.mjs"
 ## 2. 拉取并排序领取池
 
 ```bash
-NEXT=$(node "$SKILL_DIR/pick-issue.mjs")     # stdout 是裸 issue 号或字面 governance——勿 eval（裸号会当命令执行报 127）
+NEXT=$(node "$SKILL_DIR/idd.mjs" pick)     # stdout 是裸 issue 号或字面 governance——勿 eval（裸号会当命令执行报 127）
 ```
 
 - `NEXT` 为数字 → §3 认领；`NEXT` 为 `governance` → §5 治理（读 GOVERNANCE.md）。
-- `—target "<文本>"`：`#N` 锁定该 issue（`N=$(node "$SKILL_DIR/pick-issue.mjs" "#<目标 issue 号>")` 捕获）；文本无匹配则 §2.2 create-issue 建桩再认领。
+- `—target "<文本>"`：`#N` 锁定该 issue（`N=$(node "$SKILL_DIR/idd.mjs" pick "#<目标 issue 号>")` 捕获）；文本无匹配则 §2.2 create-issue 建桩再认领。
 - 排序/门控/去重细则见 **[POOL.md](./POOL.md)**（进入 §2 且需人工干预排序或门控判定时加载）。
 
 ## 3. 认领并搭建 run 工作区
 
 ```bash
-OUT=$(node "$SKILL_DIR/claim.mjs" "$NEXT" "fix" "<short-slug>" "<目标一句话>") || exit 1  # 用法：claim.mjs <N> <标准CC类型（feat|fix|docs|perf|chore…全集见 lib.RUN_BRANCH_TYPES）> <short-slug> [目标一句话]；分支类型以**目标仓 guard 白名单**为准——skill CC 全集是超集，各仓 ci-guard 可更窄（实证：Action-GO 无 ci），claim 前 fail-fast（细则见 CLAIM.md）
+OUT=$(node "$SKILL_DIR/idd.mjs" claim "$NEXT" "fix" "<short-slug>" "<目标一句话>") || exit 1  # 用法：claim.mjs <N> <标准CC类型（feat|fix|docs|perf|chore…全集见 lib.RUN_BRANCH_TYPES）> <short-slug> [目标一句话]；分支类型以**目标仓 guard 白名单**为准——skill CC 全集是超集，各仓 ci-guard 可更窄（实证：Action-GO 无 ci），claim 前 fail-fast（细则见 CLAIM.md）
 eval "$OUT"    # LOG / BRANCH / WORKTREE_DIR（ISSUE_N 自动落账 per-run env，不在 stdout）
 ```
 
@@ -110,7 +126,7 @@ eval "$OUT"    # LOG / BRANCH / WORKTREE_DIR（ISSUE_N 自动落账 per-run env�
 
 进入执行先读 **[EXEC.md](./EXEC.md)**（本阶段完整决策契约——方案评审/Spec 驱动/自拟 PRD/UI 验证分层/TDD 红绿，每个实现 run 必读）。
 
-骨架：**§4.0 方案评审**（先**方案调研**——沉淀文档强制章节，不调研也要写 `n/a（理由）`；再 🔴 拦截面逐项过——**必含副作用三问：会引入什么副作用 → 处理掉的收益 → 不处理的影响**，产出 PRD/spec + 方案评审日志小节）→ **§4.A**（issue 带明确 AC 走 spec 驱动）或 **§4.B**（无 spec 自拟 PRD，按模板落 `docs/specs/`）→ 实现（TDD：先红灯 `guard.mjs tdd-red -- <测试命令>`（命令按技术栈由 LLM 传入），再实现转绿；部署链改动先本地同构预检）→ 验证（`guard.mjs verify-loop` ≤3 轮；UI 交付按 §4.C 分层，L1 确定性断言 + L2 截图走查）。
+骨架：**§4.0 方案评审**（先**方案调研**——沉淀文档强制章节，不调研也要写 `n/a（理由）`；再 🔴 拦截面逐项过——**必含副作用三问：会引入什么副作用 → 处理掉的收益 → 不处理的影响**，产出 PRD/spec + 方案评审日志小节）→ **§4.A**（issue 带明确 AC 走 spec 驱动）或 **§4.B**（无 spec 自拟 PRD，按模板落 `docs/specs/`）→ 实现（TDD：先红灯 `idd tdd-red -- <测试命令>`（命令按技术栈由 LLM 传入），再实现转绿；部署链改动先本地同构预检）→ 验证（`idd verify` ≤3 轮；UI 交付按 §4.C 分层，L1 确定性断言 + L2 截图走查）。
 
 ### 4.0.1 合并交付契约（多 issue 单 PR owner 裁决）
 
@@ -199,7 +215,7 @@ eval "$OUT"    # LOG / BRANCH / WORKTREE_DIR（ISSUE_N 自动落账 per-run env�
 **收尾**（单行总结 → 小节校验 → 指标块，按此顺序）：
 
 ```bash
-node "$SKILL_DIR/finalize-log.mjs" "$LOG" "${N:-gov}" \
+node "$SKILL_DIR/idd.mjs" finalize-log "$LOG" "${N:-gov}" \
   "📋 #${N:-gov} → <type>(<scope>) PR #<M|-> | AC <n>/<n> green | 遗留 <count>"
 ```
 

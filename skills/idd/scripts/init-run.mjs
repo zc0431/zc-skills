@@ -3,6 +3,7 @@
 // 失败：stderr 报错、写 boot log、非零退出（调用方必须 OUT=$(node ...) || exit 1 再 eval，勿直接 eval）。
 // CWD 必须是主检出目录。用法：node .agents/skills/idd/scripts/init-run.mjs
 import { mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs'
+import { applyRuntimeEnv, loadConfig } from './config.mjs'
 import { join, resolve } from 'node:path'
 import { hostname } from 'node:os'
 import { spawnSync } from 'node:child_process'
@@ -80,6 +81,7 @@ if (isCli) {
     return resolve(SCRIPTS_DIR, '../../../..')
   })()
   process.chdir(REPO_ROOT)
+  applyRuntimeEnv(loadConfig(REPO_ROOT))
 
   const LOG_ROOT = process.env.LOG_ROOT ?? join(REPO_ROOT, '.agents', 'logs') // 锚定主检出目录；worktree run 保留
   process.env.LOG_ROOT = LOG_ROOT
@@ -186,7 +188,9 @@ if (isCli) {
   if (shouldCreateWorktree({ dirty, branch, forceWorktree })) {
     gitOk('fetch', 'upstream', 'main')
     WORKTREE_DIR = newRunWorktreePath() // 绝对路径：调用方后续 cd 后清理 trap 仍可解析
-    const res = createRunWorktree(WORKTREE_DIR, ['-f', 'upstream/main']) // add + pnpm install（与 claim §3.5 共用；#287 装配摩擦由此根治）
+    // 依赖安装统一由 claim 的组件化 install-plan 或显式 `idd install` 负责；
+    // 这里只装配 worktree，避免脏树路径与 claim 重复安装。
+    const res = createRunWorktree(WORKTREE_DIR, ['-f', 'upstream/main'], { install: () => ({ ok: true, skipped: true }) })
     if (!res.ok) {
       // 此刻 WORKTREE_DIR 还没 export 给父 shell——trap 够不着，必须自己回收，否则每次失败泄漏一个 worktree
       removeWorktree(WORKTREE_DIR)
@@ -238,6 +242,9 @@ if (isCli) {
   else writeBootLog('主检出快照失败（非 git 仓？疑似 bare——先跑 isBareRepo 检查）——人机隔离比对本次 run 不可用')
 
   const envVars = { AGENT_ID, RUN_ID, START_TIME, LOG_ROOT, WORKTREE_DIR, SKILL_DIR: sd.scriptsDir, DEV_ID, IDD_OWNER }
+  for (const key of ['IDD_MAX_PARALLEL', 'IDD_ASSEMBLE_SLOTS', 'IDD_INSTALL_BG', 'IDD_TURBO_FORCE', 'IDD_FINALIZE_WAIT_MS', 'IDD_WT_ROOT', 'IDD_REPO', 'IDD_GH_CONCURRENCY', 'IDD_CHILD_TIMEOUT_MS']) {
+    if (process.env[key] !== undefined) envVars[key] = process.env[key]
+  }
   if (MAIN_STATE_FILE) envVars.MAIN_STATE_FILE = MAIN_STATE_FILE
   const batchI = process.env.IDD_BATCH_I
   const batchN = process.env.IDD_BATCH_N

@@ -31,8 +31,11 @@ test('#1345 detectPackageManager：lockfile 探测 pnpm/npm/yarn/bun', async () 
   assert.equal(detectPackageManager(npm, { env: {} }).tool, 'npm')
   assert.equal(detectPackageManager(yarn, { env: {} }).tool, 'yarn')
   for (const d of [pnpm, npm, yarn]) {
-    assert.deepEqual(detectPackageManager(d, { env: {} }).cmd.slice(0, 2), [detectPackageManager(d, { env: {} }).tool, 'install'])
+    const pm = detectPackageManager(d, { env: {} })
+    assert.equal(pm.cmd[0], pm.tool)
+    assert.ok(pm.cmd.length > 1)
   }
+  assert.deepEqual(detectPackageManager(npm, { env: {} }).cmd, ['npm', 'ci', '--prefer-offline'])
 })
 
 test('#1345 detectPackageManager：非 JS 栈（cargo/go）与 #24 纯内容仓 skip', async () => {
@@ -40,7 +43,7 @@ test('#1345 detectPackageManager：非 JS 栈（cargo/go）与 #24 纯内容仓 
   const cargo = mkProj('cargo-proj', { 'Cargo.toml': '' })
   const go = mkProj('go-proj', { 'go.mod': '' })
   const none = mkProj('empty-proj', {})
-  assert.deepEqual(detectPackageManager(cargo, { env: {} }).cmd, ['cargo', 'fetch'])
+  assert.deepEqual(detectPackageManager(cargo, { env: {} }).cmd, ['cargo', 'fetch', '--locked'])
   assert.deepEqual(detectPackageManager(go, { env: {} }).cmd, ['go', 'mod', 'download'])
   // #24：空目录 = 纯内容仓，返回 skip 信号（原回落 pnpm install 在此必败）
   const noneR = detectPackageManager(none, { env: {} })
@@ -62,8 +65,9 @@ test('#1345 detectPackageManager：createRunWorktree 与 install-bg 的 install 
   const bgSrc = readFileSync(join(import.meta.dirname, 'install-bg.mjs'), 'utf8')
   // doInstall 默认实现不再裸写死 'pnpm' install，而是经 detectPackageManager
   assert.match(libSrc, /doInstall[\s\S]{0,800}detectPackageManager/)
-  // install-bg：信号量名与 install 命令都由探测/覆盖得出，不再是裸 'pkg-cache:pnpm' 字面量
-  assert.match(bgSrc, /detectPackageManager/)
+  // install-bg：组件化安装计划由 config/install-plan 提供，不再裸写 pnpm
+  assert.match(bgSrc, /loadInstallPlan/)
+  assert.match(bgSrc, /runInstallPlanSync/)
   assert.doesNotMatch(bgSrc, /'pkg-cache:pnpm'/)
 })
 

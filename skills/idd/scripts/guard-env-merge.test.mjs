@@ -17,8 +17,8 @@ const S = (f) => readFileSync(join(SCRIPTS, f), 'utf8')
 
 test('guard：verify-loop spawnOpts env 构造点显式合并 process.env（#1483）', () => {
   const guard = S('guard.mjs')
-  const at = guard.indexOf('spawnOpts: { env:')
-  assert.ok(at > 0, 'guard.mjs 应有 verify-loop spawnOpts env 构造点')
+  const at = guard.indexOf('const verifyEnv =')
+  assert.ok(at > 0, 'guard.mjs 应有 verify-loop env 构造点')
   const line = guard.slice(at, guard.indexOf('}', at))
   // 显式 ...process.env 在前、...noGitEnv() 在后——合并语义不依赖 noGitEnv 默认参数形态
   assert.match(line, /\.\.\.process\.env\s*,\s*\.\.\.noGitEnv\(\)/,

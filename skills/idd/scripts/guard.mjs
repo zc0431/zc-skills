@@ -4,10 +4,12 @@
 //       node guard.mjs verify-loop                # §4.A 步骤4 typecheck/lint/build/test 3 次重试
 // 需 LOG 已导出（claim.mjs 之后）——拦截记录必须落运行日志，不许 /tmp 兜底。
 import { pathToFileURL } from 'node:url'
-import { mkdirSync, appendFileSync, statSync, realpathSync } from 'node:fs'
+import { mkdirSync, appendFileSync, existsSync, statSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { appendLog, releaseClaim, run, writeBootLog, loadEnvStateFile, verifyRunOwnership, noGitEnv, nowStamp, startHeartbeat, markVerifyRed, clearVerifyRed } from './lib.mjs'
 import { writeScenarioSlice, resolveGateBase, changedPathsFromGit } from './scenario.mjs'
+import { loadConfig } from './config.mjs'
+import { checkInstallReadinessSync, loadInstallPlan } from './install-plan.mjs'
 
 // 红灯输出判定（vitest + node:test 双格式）。正则必须排除全绿汇总行的干扰字样：
 // vitest 全绿也含 "0 failed"；node:test TAP 全绿是 "# fail 0"、spec 全绿是 "ℹ fail 0"。
@@ -54,6 +56,45 @@ export function resolveVerifyConfig(env = process.env) {
 
 export const depsInstalled = (cwd) => {
   try { return statSync(join(cwd, 'node_modules')).isDirectory() } catch { return false }
+}
+
+export function resolveConfiguredVerify(cwd = process.cwd(), env = process.env) {
+  const config = loadConfig(cwd, env)
+  const commands = [
+    ...(config.verify || []).map((command) => ({ command, cwd })),
+    ...config.components.flatMap((component) => (component.verify || []).map((command) => ({ command, cwd: join(cwd, component.path) }))),
+  ]
+  return { config, commands, configured: config.source === 'file' }
+}
+
+export function runVerifyCommands(runCmd, commands, { attempts = 3, spawnOpts = {}, sidecarDir } = {}) {
+  const failures = []
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    let allOk = true
+    for (let index = 0; index < commands.length; index++) {
+      const entry = commands[index]
+      const command = Array.isArray(entry) ? entry : entry.command
+      const commandCwd = Array.isArray(entry) ? process.cwd() : entry.cwd
+      const label = command.join(' ')
+      const r = runCmd(command[0], command.slice(1), { allowFail: true, timeoutMs: 30 * 60_000, ...spawnOpts, cwd: commandCwd })
+      if (!r.ok) {
+        allOk = false
+        const full = (r.stderr || '') + '\n' + (r.stdout || '')
+        let sidecar = ''
+        if (sidecarDir) {
+          try {
+            mkdirSync(sidecarDir, { recursive: true })
+            sidecar = join(sidecarDir, `verify-command-${index + 1}-${attempt}.log`)
+            appendFileSync(sidecar, full.slice(-200_000))
+          } catch { /* sidecar 失败不阻断拦截 */ }
+        }
+        failures.push({ task: label, tail: verifyErrorTail(full).tail, sidecar })
+        break
+      }
+    }
+    if (allOk) return { ok: true, failures, attempts: attempt }
+  }
+  return { ok: false, failures, attempts }
 }
 
 // #16 bootstrap：git ls-files 输出 → svelte.config.js 所在目录（去重）。独立导出供回归测试——
@@ -183,10 +224,12 @@ function main() {
     }
     log(`[${nowStamp()}] ## tdd-red ok: ${label}`)
   } else if (cmd === 'verify-loop') {
-    // 依赖未装先显式拦截（#1272）——不烧 3 次重试在「turbo 不是命令」的假红上
-    if (!depsInstalled(process.cwd())) {
-      log('## 拦截: 依赖未装（node_modules 缺失）——先 install-wait/重装再跑门禁，环境缺依赖 ≠ 代码红灯')
-      console.error('guard.mjs verify-loop: node_modules 缺失——install 失败或未跑（#1272）；sidecar 见 <RUN_ID>-install.log')
+    const plan = loadInstallPlan(process.cwd())
+    const readiness = checkInstallReadinessSync(plan)
+    if (!readiness.ok) {
+      const detail = readiness.failures.map((f) => `${f.name}: ${f.command}`).join('; ')
+      log(`## 拦截: 依赖未就绪 — ${detail}（先 install-wait/重装再跑门禁，环境缺依赖 ≠ 代码红灯）`)
+      console.error(`guard.mjs verify-loop: 依赖未就绪 — ${detail}；sidecar 见 <RUN_ID>-install.log`)
       process.exit(1)
     }
     // #1849 场景切片主动送货（三层防御第 1 层）：按本 run 变更路径自动写切片进 $LOG——
@@ -206,7 +249,15 @@ function main() {
     // noGitEnv 保留 lib.run #886 的 GIT_* 剥离语义。
     // #1135：每个任务最长 30min——心跳旁路落盘（LOG_ROOT 日目录），观察者能区分慢与死
     // #1345：任务表/前缀经 IDD_VERIFY_TASKS / IDD_RUN_PREFIX 配置（默认不变）
-    const cfg = resolveVerifyConfig()
+    const configured = resolveConfiguredVerify(process.cwd())
+    if (configured.configured && configured.commands.length === 0) {
+      log('## 拦截: .agents/idd.json 存在但 verify 为空——请在项目配置中补充验证命令，或删除配置使用自动探测')
+      console.error('guard.mjs verify-loop: .agents/idd.json 存在但 verify 为空')
+      process.exit(1)
+    }
+    const cfg = configured.configured
+      ? { tasks: configured.commands.map((entry) => entry.command.join(' ')), prefix: 'configured' }
+      : resolveVerifyConfig()
     const prefixParts = cfg.prefix.split(/\s+/).filter(Boolean)
     // #16（skills defect）：SvelteKit 工作区的全新 worktree 缺 .svelte-kit 生成物，
     // svelte-check 直跑必红（Cannot read file .svelte-kit/tsconfig.json）。通用
@@ -215,25 +266,58 @@ function main() {
     try {
       const ls = run('git', ['ls-files', '*svelte.config.js'], { allowFail: true, env: noGitEnv(), cwd: process.cwd() })
       const dirs = svelteConfigDirs((ls.stdout || '').split('\n'), process.cwd())
+      const nodeTools = ['pnpm', 'npm', 'yarn', 'bun']
+      const nodeComponent = configured.config.components.find((component) =>
+        nodeTools.includes(component.tool)
+        || (component.verify || []).some((command) => nodeTools.includes(command[0]))
+        || ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lockb', 'bun.lock'].some((file) => existsSync(join(process.cwd(), component.path, file)))
+      )
+      const configuredNodeCommand = [
+        ...configured.config.components.flatMap((component) => component.verify || []),
+        ...(configured.config.verify || []),
+      ].find((command) => nodeTools.includes(command[0]))
+      const nodeTool = nodeComponent?.tool
+        || configuredNodeCommand?.[0]
+        || (nodeComponent && existsSync(join(process.cwd(), nodeComponent.path, 'package-lock.json')) ? 'npm' : undefined)
+        || (nodeComponent && existsSync(join(process.cwd(), nodeComponent.path, 'yarn.lock')) ? 'yarn' : undefined)
+        || (nodeComponent && (existsSync(join(process.cwd(), nodeComponent.path, 'bun.lockb')) || existsSync(join(process.cwd(), nodeComponent.path, 'bun.lock'))) ? 'bun' : undefined)
+        || (nodeComponent ? 'pnpm' : undefined)
+      const syncCommand = configured.configured
+        ? nodeTool === 'npm'
+          ? ['npm', 'exec', '--', 'svelte-kit', 'sync']
+          : nodeTool === 'bun'
+            ? ['bun', 'x', 'svelte-kit', 'sync']
+            : nodeTool
+              ? [nodeTool, 'exec', 'svelte-kit', 'sync']
+              : null
+        : [prefixParts[0], ...prefixParts.slice(1), 'exec', 'svelte-kit', 'sync']
       for (const d of dirs) {
-        const r = run(prefixParts[0], [...prefixParts.slice(1), 'exec', 'svelte-kit', 'sync'], { allowFail: true, cwd: d, env: { ...process.env, ...noGitEnv() } })
+        if (!syncCommand) {
+          log(`[${nowStamp()}] ## bootstrap: svelte-kit sync @ ${d} → skip（未找到 Node 组件工具）`)
+          continue
+        }
+        const r = run(syncCommand[0], syncCommand.slice(1), { allowFail: true, cwd: d, env: { ...process.env, ...noGitEnv() } })
         log(`[${nowStamp()}] ## bootstrap: svelte-kit sync @ ${d} → ${r.ok ? 'ok' : 'fail（allowFail 放行）'}`)
       }
     } catch (e) {
       log(`[${nowStamp()}] ## bootstrap: svelte-kit sync 探测失败（fail-open）: ${e?.message ?? e}`)
     }
-    const res = runVerifyAttempts((f, a, o) => {
-      const hb = startHeartbeat(`verify-loop ${a[a.length - 1]}`)
-      try { return run(prefixParts[0], [...prefixParts.slice(1), ...a], o) } finally { hb.stop() }
-    }, {
-      tasks: cfg.tasks,
-      // #1483（Action-GO #289 孪生）：env 显式合并 process.env——noGitEnv 默认形态虽已是全量展开
-      // 剥 GIT_*，但不变量不隐式依赖它：未来 noGitEnv 改白名单式时，显式展开保证 verify-loop
-      // 子进程仍继承 SystemRoot/USERPROFILE 级变量（否则 Windows 假红，回归测试 guard-env-merge）。
-      spawnOpts: { env: { ...process.env, ...noGitEnv(), TURBO_FORCE: 'true' } },
-      // #1136：全量输出落 per-run sidecar（目录与运行日志同日目录），retry 行引用路径
-      sidecarDir: process.env.LOG ? join(process.env.LOG, '..', `${process.env.RUN_ID}-verify`) : undefined,
-    })
+    const verifyEnv = { ...process.env, ...noGitEnv() }
+    const turboForce = process.env.IDD_TURBO_FORCE !== undefined
+      ? process.env.IDD_TURBO_FORCE !== '0'
+      : (configured.config.runtime?.turboForce ?? true)
+    if (turboForce) verifyEnv.TURBO_FORCE = 'true'
+    else delete verifyEnv.TURBO_FORCE
+    const sidecarDir = process.env.LOG ? join(process.env.LOG, '..', `${process.env.RUN_ID}-verify`) : undefined
+    const res = configured.configured
+      ? runVerifyCommands((file, args, opts) => {
+        const hb = startHeartbeat(`verify-loop ${args.join(' ')}`)
+        try { return run(file, args, opts) } finally { hb.stop() }
+      }, configured.commands, { spawnOpts: { env: verifyEnv }, sidecarDir })
+      : runVerifyAttempts((f, a, o) => {
+        const hb = startHeartbeat(`verify-loop ${a[a.length - 1]}`)
+        try { return run(prefixParts[0], [...prefixParts.slice(1), ...a], o) } finally { hb.stop() }
+      }, { tasks: cfg.tasks, spawnOpts: { env: verifyEnv }, sidecarDir })
     if (res.ok) {
       // #1027：自愈转绿即解除红灯标记——cleanup 收尾不被陈旧标记误拦
       clearVerifyRed(process.env.LOG_ROOT, process.env.RUN_ID)

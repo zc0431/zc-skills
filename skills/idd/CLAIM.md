@@ -51,7 +51,7 @@ claim.mjs 内部按序完成（脚本注释同样引用这些锚点）：
   | 资源特征（通用判据） | 典型形态（举例非枚举） | 策略 |
   |---|---|---|
   | 内容寻址共享缓存（多读多写一，写方并发安全） | pnpm store / cargo registry / go mod cache | 不加锁，靠 CPU 上限限总量 |
-  | 依赖装配临界区（解析依赖图 + 写锁文件，多写互踩或 I/O 打满） | `pnpm install` / `cargo fetch` / `go mod download` | 机器级信号量串行（`pkg-cache:<工具名>`，limit=1），其余阶段照常并行 |
+  | 依赖装配临界区（解析依赖图 + 写锁文件，多写互踩或 I/O 打满） | 项目配置中的组件 install 命令（pnpm/npm/uv/cargo/go 等） | 机器级信号量按工具串行（`pkg-cache:<工具名>`，limit=1），其余阶段照常并行 |
   | 主检出 git 元数据（index.lock / worktree add / stash） | 任何仓库都有，项目无关 | repo 级信号量 + 5min 超时，超时退出交主管重试 |
   | 每 run 私有工作面（各自 worktree 内编辑/测试/构建产物） | 一切以 run worktree 为 cwd 的操作 | 自由并行，受上限约束 |
   | 全局端口/固定路径产物（dev server、根目录制品） | start-all / dev server | 识别到即串行（limit=1），日志标注原因 |

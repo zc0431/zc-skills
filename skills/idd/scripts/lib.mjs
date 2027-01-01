@@ -71,7 +71,8 @@ function resolveExe(file) {
     return r.error ? null : { file: f, shell: false }
   }
   const probeShell = (f) => {
-    const r = spawnSync(`${f} --version`, { stdio: 'ignore', shell: true, windowsHide: true })
+    const quoted = /[\s"&|<>^()%!]/.test(f) ? `"${f.replace(/"/g, '\\"')}"` : f
+    const r = spawnSync(`${quoted} --version`, { stdio: 'ignore', shell: true, windowsHide: true })
     return r.error || r.status !== 0 ? null : { file: f, shell: true }
   }
   let hit = probe(file)
@@ -115,6 +116,21 @@ const childTimeoutDefault = () => {
   return Number.isFinite(v) && v > 0 ? v : 600_000
 }
 
+const WINDOWS_CMD_META = /([()\][%!^"`<>&|;, *?])/g
+export function quoteWindowsCmdArg(value, doubleEscapeMetaChars = false) {
+  let text = String(value)
+  text = text.replace(/(\\*)"/g, '$1$1\\"')
+  text = text.replace(/(\\*)$/, '$1$1')
+  text = `"${text}"`
+  text = text.replace(WINDOWS_CMD_META, '^$1')
+  if (doubleEscapeMetaChars) text = text.replace(WINDOWS_CMD_META, '^$1')
+  return text
+}
+
+function quoteWindowsCmdCommand(value) {
+  return String(value).replace(WINDOWS_CMD_META, '^$1')
+}
+
 export function run(file, args, { allowFail = false, cwd, env, timeoutMs } = {}) {
   // #886 追补：env 缺省时统一剥 GIT_* 管道变量——pre-commit 钩子上下文带 GIT_DIR/GIT_INDEX_FILE，
   // 测试里 run('git', ['init'/'commit']) 会被劫持进被钩子仓库（幽灵提交）；显式传 env 的调用方不受影响
@@ -127,10 +143,14 @@ export function run(file, args, { allowFail = false, cwd, env, timeoutMs } = {})
   childEnv.GIT_SEQUENCE_EDITOR = 'true'
   const exe = resolveExe(file) ?? { file, shell: false }
   const timeout = timeoutMs ?? childTimeoutDefault()
-  // .cmd 必须 shell——Node 对「shell + args 数组」有弃用警告（参数不转义只拼接），
-  // 故主动拼成单字符串；args 均为本仓库内部常量（无用户输入），无注入面
+  // .cmd 必须经 cmd.exe。沿用 cross-spawn 的转义形态：命令与参数分别转义，
+  // windowsVerbatimArguments 避免 Node 二次引用；--jq 中的 |、%、& 不会被外壳解释。
   const r = exe.shell
-    ? spawnSync([exe.file, ...args].join(' '), { encoding: 'utf8', shell: true, windowsHide: true, cwd, env: childEnv, timeout, maxBuffer: RUN_MAX_BUFFER })
+    ? (() => {
+      const doubleEscape = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i.test(exe.file)
+      const shellCommand = [quoteWindowsCmdCommand(exe.file), ...args.map((arg) => quoteWindowsCmdArg(arg, doubleEscape))].join(' ')
+      return spawnSync(process.env.comspec || 'cmd.exe', ['/d', '/s', '/c', `"${shellCommand}"`], { encoding: 'utf8', shell: false, windowsVerbatimArguments: true, windowsHide: true, cwd, env: childEnv, timeout, maxBuffer: RUN_MAX_BUFFER })
+    })()
     : spawnSync(exe.file, args, { encoding: 'utf8', shell: false, windowsHide: true, cwd, env: childEnv, timeout, maxBuffer: RUN_MAX_BUFFER })
   const timedOut = r.error?.code === 'ETIMEDOUT'
   const ok = r.status === 0 && !timedOut
@@ -1188,11 +1208,25 @@ export function detectPackageManager(cwd, { exists = existsSync, env = process.e
     ['package-lock.json', 'npm'],
     ['yarn.lock', 'yarn'],
     ['bun.lockb', 'bun'],
+    ['bun.lock', 'bun'],
   ]
   for (const [file, tool] of byLockfile) {
-    if (exists(join(cwd, file))) return { cmd: [tool, 'install', '--prefer-offline'], tool }
+    if (exists(join(cwd, file))) {
+      const cmd = tool === 'npm'
+        ? ['npm', 'ci', '--prefer-offline']
+        : tool === 'yarn'
+          ? ['yarn', 'install', '--immutable', '--prefer-offline']
+          : tool === 'bun'
+            ? ['bun', 'install', '--frozen-lockfile']
+            : ['pnpm', 'install', '--frozen-lockfile', '--prefer-offline']
+      return { cmd, tool }
+    }
   }
-  if (exists(join(cwd, 'Cargo.toml'))) return { cmd: ['cargo', 'fetch'], tool: 'cargo' }
+  if (exists(join(cwd, 'pyproject.toml')) && exists(join(cwd, 'uv.lock'))) return { cmd: ['uv', 'sync', '--frozen'], tool: 'uv' }
+  if (exists(join(cwd, 'pyproject.toml')) && exists(join(cwd, 'poetry.lock'))) return { cmd: ['poetry', 'install', '--no-interaction'], tool: 'poetry' }
+  if (exists(join(cwd, 'pyproject.toml'))) return { cmd: ['python', '-m', 'pip', 'install', '-e', '.'], tool: 'python' }
+  if (exists(join(cwd, 'requirements.txt'))) return { cmd: ['python', '-m', 'pip', 'install', '-r', 'requirements.txt'], tool: 'python' }
+  if (exists(join(cwd, 'Cargo.toml'))) return { cmd: ['cargo', 'fetch', '--locked'], tool: 'cargo' }
   if (exists(join(cwd, 'go.mod'))) return { cmd: ['go', 'mod', 'download'], tool: 'go' }
   // #24：未知栈收敛——有 package.json 才回退 pnpm install；纯内容仓（无任何清单）
   // 返回 skip 信号（cmd:null），createRunWorktree 跳过 install（回退 pnpm 会以
