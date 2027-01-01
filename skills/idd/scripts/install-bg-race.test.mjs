@@ -47,9 +47,9 @@ describe('#1291 install-bg 装配竞态', () => {
   })
 
   test('同步回退路径仍持 pkg-cache 信号量（#1134 语义保持）', () => {
-    // #1345：信号量名经 detectPackageManager 探测（pkg-cache:${pm.tool} 形态）——#1134 互斥语义保持
-    assert.match(claim, /acquireSlot\(machineSlotBase\(\), slotName/)
-    assert.match(claim, /releaseSlot\(machineSlotBase\(\), slotName/)
-    assert.match(claim, /detectPackageManager/)
+    const plan = S('install-plan.mjs')
+    assert.match(claim, /runInstallPlanSync/)
+    assert.match(plan, /acquireSlot\(machineSlotBase\(\), slotName/)
+    assert.match(plan, /releaseSlot\(machineSlotBase\(\), slotName/)
   })
 })

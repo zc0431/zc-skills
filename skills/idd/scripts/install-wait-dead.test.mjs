@@ -26,7 +26,7 @@ test('sidecar 缺失 + 无 pidfile：超宽限提前失败（不空等满 20min�
     const r = runWait(env, 10_000)
     assert.notEqual(r.status, 0, '应非零退出')
     assert.match(r.stderr, /提前失败/, `stderr 应含提前失败指引: ${r.stderr}`)
-    assert.match(r.stderr, /pnpm install/)
+    assert.match(r.stderr, /idd install/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

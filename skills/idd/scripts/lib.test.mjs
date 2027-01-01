@@ -1801,7 +1801,17 @@ describe('detectPackageManager 纯内容仓 skip 信号（#24）', () => {
     writeFileSync(join(dir, 'package.json'), '{}')
     writeFileSync(join(dir, 'pnpm-lock.yaml'), '')
     const r = detectPackageManager(dir)
-    assert.deepEqual(r.cmd, ['pnpm', 'install', '--prefer-offline'])
+    assert.deepEqual(r.cmd, ['pnpm', 'install', '--frozen-lockfile', '--prefer-offline'])
+  })
+  it('Python uv 项目返回冻结同步命令', async () => {
+    const { detectPackageManager } = await import('./lib.mjs')
+    const { mkdtempSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'idd-withpy-'))
+    writeFileSync(join(dir, 'pyproject.toml'), '[project]\nname="x"\n')
+    writeFileSync(join(dir, 'uv.lock'), '')
+    assert.deepEqual(detectPackageManager(dir), { cmd: ['uv', 'sync', '--frozen'], tool: 'uv' })
   })
 })
 
@@ -1819,6 +1829,14 @@ describe('installSkipReason manifest 缺失仓跳过（#66）', () => {
     assert.equal(installSkipReason({ cmd: ['pnpm', 'install'], tool: 'pnpm' }), null)
     assert.match(installSkipReason(undefined), /无 manifest/)
   })
+})
+
+it('quoteWindowsCmdArg: 引用含空格与 shell 元字符的参数', async () => {
+  const { quoteWindowsCmdArg } = await import('./lib.mjs')
+  assert.equal(quoteWindowsCmdArg('plain'), 'plain')
+  assert.equal(quoteWindowsCmdArg('a b'), '"a b"')
+  assert.equal(quoteWindowsCmdArg('x | @json'), '"x | @json"')
+  assert.equal(quoteWindowsCmdArg('a"b'), '"a\\"b"')
 })
 
 // #28 回归：repoGuardBranchTypes——claim 前按本仓 guard 白名单校验分支类型

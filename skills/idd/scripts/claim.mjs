@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process'
 import {mkdirSync, appendFileSync, rmSync, writeFileSync, existsSync, realpathSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { RUN_BRANCH_TYPES, claimEvents, ensureLabel, ghJSON, releaseClaim, run, winningLabel, writeBootLog, bizSlugs, domainLockBlocked, needsCwdMigration, removeWorktree, acquireRunLock, runLockStats, deriveMaxParallel, nowStamp, spawnDetached, newRunWorktreePath, createRunWorktree, verifyRunWorktree, REPO_FULL, loadEnvStateFile, writeEnvStateFile, verifyRunOwnership, claimGateReason, persistClaimEnv, resolveScriptsDir, assertGitIdentity, writeLockWorktree, SCRIPTS_DIR, acquireSlot, releaseSlot, machineSlotBase, noGitEnv, detectPackageManager, installSkipReason, repoGuardBranchTypes } from './lib.mjs'
+import { RUN_BRANCH_TYPES, claimEvents, ensureLabel, ghJSON, releaseClaim, run, winningLabel, writeBootLog, bizSlugs, domainLockBlocked, needsCwdMigration, removeWorktree, acquireRunLock, runLockStats, deriveMaxParallel, nowStamp, spawnDetached, newRunWorktreePath, createRunWorktree, verifyRunWorktree, REPO_FULL, loadEnvStateFile, writeEnvStateFile, verifyRunOwnership, claimGateReason, persistClaimEnv, resolveScriptsDir, assertGitIdentity, writeLockWorktree, SCRIPTS_DIR, acquireSlot, releaseSlot, noGitEnv, repoGuardBranchTypes } from './lib.mjs'
+import { loadInstallPlan, runInstallPlanSync } from './install-plan.mjs'
 
 // #471：caller pollution 防御——以 per-run env 文件为权威源；失败不阻断（caller 应已 source per-run 文件）
 if (process.env.LOG_ROOT) loadEnvStateFile(process.env.LOG_ROOT)
@@ -341,24 +342,18 @@ try { removeWorktree(WT_CREATED) } catch { /* Windows 文件锁下 remove 可能
   const installSidecar = () => join(process.env.LOG_ROOT || '', day, `${process.env.RUN_ID}-install.log`)
   // #1134：同步回退路径（IDD_INSTALL_BG=0 或 spawn 失败）同样持 pkg-cache 信号量——否则绕过互斥
   const syncInstall = (wtDir) => {
-    // #1345：命令与信号量工具名经包管理器探测/IDD_INSTALL_CMD 覆盖（与 install-bg 同规）
-    const pm = detectPackageManager(wtDir)
-    // #66：manifest 缺失仓无可装——pm.cmd=null 时跳过（信号量也不采集），返回 skipped 语义
-    const skipReason = installSkipReason(pm)
-    if (skipReason) return { ok: true, skipped: true, stdout: `[skip] ${skipReason}`, stderr: '' }
-    const slotName = `pkg-cache:${pm.tool}`
-    const s = acquireSlot(machineSlotBase(), slotName, { timeoutMs: 30 * 60_000, pollMs: 1_000 })
-    if (!s.ok) {
-      // #1272：create-failed 是基础设施错误（如 Windows 冒号名 ENOENT）——降级无锁 install
-      // （信号量仅吞吐设备，§3.6）；busy 才维持失败（真并发占满，降级破坏互斥初衷）
-      if (s.kind !== 'create-failed') return { ok: false, stderr: `pkg-cache slot busy: ${s.error}` }
-      console.error(`pkg-cache slot 创建失败，降级无锁 install（#1272）: ${s.error}`)
-      return run(pm.cmd[0], pm.cmd.slice(1), { allowFail: true, cwd: wtDir, env: noGitEnv(), timeoutMs: 30 * 60_000 })
-    }
-    try {
-      return run(pm.cmd[0], pm.cmd.slice(1), { allowFail: true, cwd: wtDir, env: noGitEnv(), timeoutMs: 30 * 60_000 })
-    } finally {
-      releaseSlot(machineSlotBase(), slotName, s.slotDir)
+    const plan = loadInstallPlan(wtDir)
+    const installed = runInstallPlanSync(plan, {
+      cwd: wtDir,
+      runCmd: (file, args, opts) => run(file, args, { ...opts, env: noGitEnv(opts.env) }),
+      onEvent: (line) => appendFileSync(LOG, `- [${nowStamp()}] ${line}\n`),
+    })
+    const skipped = installed.results.every((r) => r.skipped)
+    return {
+      ok: installed.ok,
+      skipped,
+      stdout: installed.results.map((r) => `[${r.name}] ${r.ok ? 'ok' : 'failed'}`).join('\n'),
+      stderr: installed.results.filter((r) => !r.ok && !r.skipped).map((r) => `[${r.name}] ${r.stderr || r.stdout || r.error || ''}`).join('\n'),
     }
   }
   const markSyncDone = (sidecar, sync, why) => {

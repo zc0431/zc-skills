@@ -40,6 +40,14 @@ Common forms:
 
 The agent reads the repository instructions, claims an issue, creates an isolated worktree, implements and verifies the change, opens a PR, and follows it through merge or an explicit blocked state.
 
+Generate the optional project-level configuration for multi-stack repositories:
+
+```bash
+node /path/to/zc-skills/skills/idd/scripts/idd.mjs config init
+```
+
+See [`skills/idd/CONFIG.md`](skills/idd/CONFIG.md) for the configuration schema and LLM setup rules.
+
 ## Repository layout
 
 ```text
@@ -50,6 +58,7 @@ The agent reads the repository instructions, claims an issue, creates an isolate
     └── idd/
         ├── README.md
         ├── SKILL.md
+        ├── CONFIG.md
         ├── ARCHITECTURE.md
         ├── scripts/
         └── templates/

@@ -61,6 +61,17 @@ Process several issues serially in one session:
 
 The agent does not ask questions during a run. Missing decisions are recorded as blockers or follow-up issues.
 
+## Project configuration
+
+Generate a thin project config once, then commit it with the repository:
+
+```bash
+node /path/to/zc-skills/skills/idd/scripts/idd.mjs config init
+node /path/to/zc-skills/skills/idd/scripts/idd.mjs config check
+```
+
+The generated `.agents/idd.json` describes components, install/readiness/verification commands, and runtime limits. It supports multi-stack repositories without sharing `node_modules` or virtual environments. See [CONFIG.md](CONFIG.md) for the LLM configuration rules.
+
 ## Workflow
 
 ```mermaid
@@ -106,6 +117,7 @@ These controls reduce coordination failures; they do not replace code review or 
 | Document | Use it when |
 |---|---|
 | [`SKILL.md`](SKILL.md) | You need the execution contract and command sequence |
+| [`CONFIG.md`](CONFIG.md) | You are configuring install, readiness, verification, or runtime limits |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | You are changing scripts, identity, locking, or lifecycle behavior |
 | [`EXEC.md`](EXEC.md) | You are implementing a change and need the review, spec, TDD, and verification rules |
 | [`DELIVER.md`](DELIVER.md) | You are committing, opening a PR, handling conflicts, or finalizing |

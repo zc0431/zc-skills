@@ -1,0 +1,70 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { CONFIG_VERSION, detectComponents, loadConfig, parseCommand, saveConfig, validateConfig } from './config.mjs'
+
+test('parseCommand: 支持引号与转义，生成参数数组', () => {
+  assert.deepEqual(parseCommand('python -c "import sys"'), ['python', '-c', 'import sys'])
+  assert.deepEqual(parseCommand("node -e 'console.log(123)'"), ['node', '-e', 'console.log(123)'])
+  assert.deepEqual(parseCommand('"C:\\Program Files\\node.exe" --version'), ['C:\\Program Files\\node.exe', '--version'])
+  assert.deepEqual(parseCommand(['pnpm', 'install', '--frozen-lockfile']), ['pnpm', 'install', '--frozen-lockfile'])
+  assert.throws(() => parseCommand('python -c "unterminated'), /引号未闭合/)
+})
+
+test('detectComponents: 识别 Node/Python/Rust/Go 单栈项目', () => {
+  const cases = [
+    ['node', 'package.json', '{}', 'pnpm'],
+    ['python', 'pyproject.toml', '[project]\nname="x"\n', 'python'],
+    ['rust', 'Cargo.toml', '[package]\nname="x"\n', 'cargo'],
+    ['go', 'go.mod', 'module x\n', 'go'],
+  ]
+  for (const [name, file, content, tool] of cases) {
+    const dir = mkdtempSync(join(tmpdir(), `idd-config-${name}-`))
+    try {
+      writeFileSync(join(dir, file), content)
+      if (name === 'python') writeFileSync(join(dir, 'uv.lock'), '')
+      const components = detectComponents(dir)
+      assert.equal(components.length, 1)
+      assert.equal(components[0].tool, name === 'python' ? 'uv' : tool)
+      assert.ok(components[0].install.length > 0)
+      assert.ok(components[0].ready.length > 0)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
+})
+
+test('detectComponents: 多栈 monorepo 生成多个组件且剪枝 node_modules', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-multi-'))
+  try {
+    mkdirSync(join(dir, 'frontend'), { recursive: true })
+    mkdirSync(join(dir, 'backend'), { recursive: true })
+    mkdirSync(join(dir, 'node_modules', 'fake'), { recursive: true })
+    writeFileSync(join(dir, 'frontend', 'package.json'), '{}')
+    writeFileSync(join(dir, 'frontend', 'pnpm-lock.yaml'), '')
+    writeFileSync(join(dir, 'backend', 'pyproject.toml'), '[project]\nname="x"\n')
+    writeFileSync(join(dir, 'backend', 'uv.lock'), '')
+    writeFileSync(join(dir, 'node_modules', 'fake', 'package.json'), '{}')
+    const components = detectComponents(dir)
+    assert.deepEqual(components.map((c) => c.path).sort(), ['backend', 'frontend'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('saveConfig/loadConfig: 项目配置落盘并加载，默认不覆盖', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-save-'))
+  try {
+    const config = { version: CONFIG_VERSION, components: [{ name: 'api', path: 'api', install: 'uv sync --frozen', ready: "uv run python -c 'import sys'", verify: ['uv run pytest'] }], verify: [], runtime: { maxParallel: 2 } }
+    const path = saveConfig(dir, config)
+    assert.ok(existsSync(path))
+    const loaded = loadConfig(dir)
+    assert.equal(loaded.source, 'file')
+    assert.deepEqual(loaded.components[0].install, ['uv', 'sync', '--frozen'])
+    assert.deepEqual(loaded.components[0].verify, [['uv', 'run', 'pytest']])
+    assert.throws(() => saveConfig(dir, config), /配置已存在/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('validateConfig: 拒绝路径越界与重复组件名', () => {
+  assert.throws(() => validateConfig({ version: 1, components: [{ name: 'x', path: '../outside' }] }), /越出仓库/)
+  assert.throws(() => validateConfig({ version: 1, components: [{ name: 'x', path: '.' }, { name: 'x', path: 'x' }] }), /重复/)
+})
