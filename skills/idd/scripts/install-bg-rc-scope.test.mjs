@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const SCRIPTS = dirname(fileURLToPath(import.meta.url))
 const runInstall = (dir, sidecar, env = {}) => spawnSync(
   process.execPath,
-  [join(SCRIPTS, 'install-bg.mjs'), dir, sidecar],
+  [join(SCRIPTS, 'install-bg.mjs'), dir, sidecar, join(dir, 'slots')],
   { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 },
 )
 

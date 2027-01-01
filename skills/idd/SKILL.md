@@ -61,6 +61,8 @@ node "$SKILL_DIR/idd.mjs" install       # 按组件安装
 node "$SKILL_DIR/idd.mjs" verify        # 按配置验证
 ```
 
+`init` 的脏树/WIP worktree 兜底只负责装配，不重复安装依赖；claim 会启动组件化后台安装，治理或复用路径在首个依赖步骤前显式执行 `idd install`。
+
 项目级 `.agents/idd.json` 只描述组件路径、install/ready/verify 命令和运行上限；构建细节仍留在 package manifest、pyproject、Makefile 等项目原有文件中。完整配置与 LLM 填写规则见 **[CONFIG.md](./CONFIG.md)**。
 
 ## 0. 启动（每次 run；批量模式下每 i 都跑完整 init-run——详见「批量执行契约」第 1 条）

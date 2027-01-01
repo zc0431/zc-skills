@@ -25,9 +25,9 @@ export function installPlanSanity(plan, options = {}) {
 }
 
 function main() {
-  const [wt, sidecar] = process.argv.slice(2)
+  const [wt, sidecar, slotBase] = process.argv.slice(2)
   if (!wt || !sidecar) {
-    console.error('用法: node install-bg.mjs <worktreeDir> <sidecarPath>')
+    console.error('用法: node install-bg.mjs <worktreeDir> <sidecarPath> [slotBase]')
     process.exit(1)
   }
   const note = (line) => {
@@ -42,7 +42,7 @@ function main() {
       note('[skip] 未检测到可安装组件（无 package.json/pyproject.toml/requirements.txt/Cargo.toml/go.mod）')
       rc = 0
     } else {
-      const installed = runInstallPlanSync(plan, { cwd: wt, runCmd: run, onEvent: note })
+      const installed = runInstallPlanSync(plan, { cwd: wt, runCmd: run, onEvent: note, slotBase })
       for (const result of installed.results) {
         if (result.skipped) note(`[skip] ${result.name}: ${result.reason}`)
         else if (!result.ok) note(`[install-failed] ${result.name}: ${(result.stderr || result.stdout || result.error || '').slice(-2000)}`)

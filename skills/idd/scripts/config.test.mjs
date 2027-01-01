@@ -34,6 +34,15 @@ test('detectComponents: 识别 Node/Python/Rust/Go 单栈项目', () => {
   }
 })
 
+test('detectComponents: 无锁文件的 Node 项目不使用冻结安装参数', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-nolock-'))
+  try {
+    writeFileSync(join(dir, 'package.json'), '{}')
+    const [component] = detectComponents(dir)
+    assert.deepEqual(component.install, ['pnpm', 'install', '--prefer-offline'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('detectComponents: 多栈 monorepo 生成多个组件且剪枝 node_modules', () => {
   const dir = mkdtempSync(join(tmpdir(), 'idd-config-multi-'))
   try {
@@ -47,6 +56,19 @@ test('detectComponents: 多栈 monorepo 生成多个组件且剪枝 node_modules
     writeFileSync(join(dir, 'node_modules', 'fake', 'package.json'), '{}')
     const components = detectComponents(dir)
     assert.deepEqual(components.map((c) => c.path).sort(), ['backend', 'frontend'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('detectComponents: pnpm workspace 只生成根组件，不重复安装成员包', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-ws-'))
+  try {
+    mkdirSync(join(dir, 'packages', 'a'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), '{}')
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+    writeFileSync(join(dir, 'packages', 'a', 'package.json'), '{}')
+    const components = detectComponents(dir)
+    assert.equal(components.length, 1)
+    assert.equal(components[0].path, '.')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -66,5 +88,7 @@ test('saveConfig/loadConfig: 项目配置落盘并加载，默认不覆盖', () 
 
 test('validateConfig: 拒绝路径越界与重复组件名', () => {
   assert.throws(() => validateConfig({ version: 1, components: [{ name: 'x', path: '../outside' }] }), /越出仓库/)
+  assert.throws(() => validateConfig({ version: 1, components: [{ name: 'x', path: 'D:/outside' }] }), /相对路径/)
   assert.throws(() => validateConfig({ version: 1, components: [{ name: 'x', path: '.' }, { name: 'x', path: 'x' }] }), /重复/)
+  assert.doesNotThrow(() => validateConfig({ version: 1, components: [{ name: 'x', path: '..foo' }] }))
 })

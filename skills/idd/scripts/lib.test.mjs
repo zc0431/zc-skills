@@ -1833,10 +1833,12 @@ describe('installSkipReason manifest 缺失仓跳过（#66）', () => {
 
 it('quoteWindowsCmdArg: 引用含空格与 shell 元字符的参数', async () => {
   const { quoteWindowsCmdArg } = await import('./lib.mjs')
-  assert.equal(quoteWindowsCmdArg('plain'), 'plain')
-  assert.equal(quoteWindowsCmdArg('a b'), '"a b"')
-  assert.equal(quoteWindowsCmdArg('x | @json'), '"x | @json"')
-  assert.equal(quoteWindowsCmdArg('a"b'), '"a\\"b"')
+  assert.equal(quoteWindowsCmdArg('plain'), '^"plain^"')
+  assert.equal(quoteWindowsCmdArg('a b'), '^"a^ b^"')
+  assert.equal(quoteWindowsCmdArg('x | @json'), '^"x^ ^|^ @json^"')
+  assert.equal(quoteWindowsCmdArg('%USERPROFILE%'), '^"^%USERPROFILE^%^"')
+  assert.equal(quoteWindowsCmdArg(''), '^"^"')
+  assert.equal(quoteWindowsCmdArg('a"b'), '^"a\\^"b^"')
 })
 
 // #28 回归：repoGuardBranchTypes——claim 前按本仓 guard 白名单校验分支类型

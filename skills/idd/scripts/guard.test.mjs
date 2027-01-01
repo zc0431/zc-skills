@@ -199,19 +199,27 @@ test('resolveConfiguredVerify: 读取项目级与组件级验证命令', () => {
     }))
     const resolved = resolveConfiguredVerify(dir, {})
     assert.equal(resolved.configured, true)
-    assert.deepEqual(resolved.commands, [['node', '--test', 'scripts/*.test.mjs'], ['uv', 'run', 'pytest']])
+    assert.deepEqual(resolved.commands, [
+      { command: ['node', '--test', 'scripts/*.test.mjs'], cwd: dir },
+      { command: ['uv', 'run', 'pytest'], cwd: join(dir, 'api') },
+    ])
+    writeFileSync(join(dir, '.agents', 'idd.json'), JSON.stringify({ version: 1, components: [], verify: [], runtime: {} }))
+    assert.equal(resolveConfiguredVerify(dir, {}).configured, true)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('runVerifyCommands: 配置命令按数组执行且失败可重试', () => {
+test('runVerifyCommands: 配置命令按组件 cwd 执行且失败可重试', () => {
   const calls = []
   let fail = true
-  const result = runVerifyCommands((file, args) => {
-    calls.push([file, ...args])
+  const result = runVerifyCommands((file, args, opts) => {
+    calls.push({ command: [file, ...args], cwd: opts.cwd })
     if (fail) { fail = false; return { ok: false, status: 1, stdout: '', stderr: 'first failure' } }
     return { ok: true, status: 0, stdout: '', stderr: '' }
-  }, [['uv', 'run', 'pytest'], ['node', '--test', 'scripts/*.test.mjs']], { attempts: 2 })
+  }, [
+    { command: ['uv', 'run', 'pytest'], cwd: '/repo/api' },
+    { command: ['node', '--test', 'scripts/*.test.mjs'], cwd: '/repo' },
+  ], { attempts: 2 })
   assert.equal(result.ok, true)
   assert.equal(result.attempts, 2)
-  assert.deepEqual(calls[0], ['uv', 'run', 'pytest'])
+  assert.deepEqual(calls[0], { command: ['uv', 'run', 'pytest'], cwd: '/repo/api' })
 })

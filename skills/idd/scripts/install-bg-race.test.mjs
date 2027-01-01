@@ -49,7 +49,7 @@ describe('#1291 install-bg 装配竞态', () => {
   test('同步回退路径仍持 pkg-cache 信号量（#1134 语义保持）', () => {
     const plan = S('install-plan.mjs')
     assert.match(claim, /runInstallPlanSync/)
-    assert.match(plan, /acquireSlot\(machineSlotBase\(\), slotName/)
-    assert.match(plan, /releaseSlot\(machineSlotBase\(\), slotName/)
+    assert.match(plan, /acquireSlot\(slotBase, slotName/)
+    assert.match(plan, /releaseSlot\(slotBase, slotName/)
   })
 })

@@ -52,7 +52,7 @@ LLM 应按以下顺序配置，不允许凭猜测写死命令：
       "path": "api",
       "tool": "uv",
       "install": ["uv", "sync", "--frozen"],
-      "ready": ["uv", "run", "python", "-c", "import sys"],
+      "ready": ["uv", "sync", "--check", "--frozen"],
       "verify": ["uv", "run", "pytest"]
     }
   ],
@@ -92,9 +92,9 @@ LLM 应按以下顺序配置，不允许凭猜测写死命令：
 |---|---|---|
 | Node / pnpm | `pnpm install --frozen-lockfile --prefer-offline` | 检查 `node_modules` |
 | Node / npm | `npm ci --prefer-offline` | 检查 `node_modules` |
-| Python / uv | `uv sync --frozen` | `uv run python -c "import sys"` |
-| Python / pip | `python -m pip install -r requirements.txt` | `python -c "import sys"` |
-| Rust | `cargo fetch --locked` | `cargo metadata --no-deps --format-version 1` |
+| Python / uv | `uv sync --frozen` | `uv sync --check --frozen` |
+| Python / pip | `python -m pip install -r requirements.txt` | `python -m pip check` |
+| Rust | `cargo fetch --locked` | `cargo metadata --locked --format-version 1` |
 | Go | `go mod download` | `go list ./...` |
 
 ## 命令化编排

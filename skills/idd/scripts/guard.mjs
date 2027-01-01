@@ -61,10 +61,10 @@ export const depsInstalled = (cwd) => {
 export function resolveConfiguredVerify(cwd = process.cwd(), env = process.env) {
   const config = loadConfig(cwd, env)
   const commands = [
-    ...(config.verify || []),
-    ...config.components.flatMap((component) => component.verify || []),
+    ...(config.verify || []).map((command) => ({ command, cwd })),
+    ...config.components.flatMap((component) => (component.verify || []).map((command) => ({ command, cwd: join(cwd, component.path) }))),
   ]
-  return { config, commands, configured: commands.length > 0 }
+  return { config, commands, configured: config.source === 'file' }
 }
 
 export function runVerifyCommands(runCmd, commands, { attempts = 3, spawnOpts = {}, sidecarDir } = {}) {
@@ -72,9 +72,11 @@ export function runVerifyCommands(runCmd, commands, { attempts = 3, spawnOpts = 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let allOk = true
     for (let index = 0; index < commands.length; index++) {
-      const command = commands[index]
+      const entry = commands[index]
+      const command = Array.isArray(entry) ? entry : entry.command
+      const commandCwd = Array.isArray(entry) ? process.cwd() : entry.cwd
       const label = command.join(' ')
-      const r = runCmd(command[0], command.slice(1), { allowFail: true, timeoutMs: 30 * 60_000, ...spawnOpts })
+      const r = runCmd(command[0], command.slice(1), { allowFail: true, timeoutMs: 30 * 60_000, ...spawnOpts, cwd: commandCwd })
       if (!r.ok) {
         allOk = false
         const full = (r.stderr || '') + '\n' + (r.stdout || '')
@@ -248,28 +250,47 @@ function main() {
     // #1135：每个任务最长 30min——心跳旁路落盘（LOG_ROOT 日目录），观察者能区分慢与死
     // #1345：任务表/前缀经 IDD_VERIFY_TASKS / IDD_RUN_PREFIX 配置（默认不变）
     const configured = resolveConfiguredVerify(process.cwd())
+    if (configured.configured && configured.commands.length === 0) {
+      log('## 拦截: .agents/idd.json 存在但 verify 为空——请在项目配置中补充验证命令，或删除配置使用自动探测')
+      console.error('guard.mjs verify-loop: .agents/idd.json 存在但 verify 为空')
+      process.exit(1)
+    }
     const cfg = configured.configured
-      ? { tasks: configured.commands.map((command) => command.join(' ')), prefix: 'configured' }
+      ? { tasks: configured.commands.map((entry) => entry.command.join(' ')), prefix: 'configured' }
       : resolveVerifyConfig()
     const prefixParts = cfg.prefix.split(/\s+/).filter(Boolean)
     // #16（skills defect）：SvelteKit 工作区的全新 worktree 缺 .svelte-kit 生成物，
     // svelte-check 直跑必红（Cannot read file .svelte-kit/tsconfig.json）。通用
     // bootstrap：凡 git 跟踪的 svelte.config.js 所在目录先跑一次 svelte-kit sync
     // （allowFail——非 SvelteKit 仓探测为空零影响；sync 失败不拦，交给任务呈红）。
-    if (!configured.configured) {
-      try {
-        const ls = run('git', ['ls-files', '*svelte.config.js'], { allowFail: true, env: noGitEnv(), cwd: process.cwd() })
-        const dirs = svelteConfigDirs((ls.stdout || '').split('\n'), process.cwd())
-        for (const d of dirs) {
-          const r = run(prefixParts[0], [...prefixParts.slice(1), 'exec', 'svelte-kit', 'sync'], { allowFail: true, cwd: d, env: { ...process.env, ...noGitEnv() } })
-          log(`[${nowStamp()}] ## bootstrap: svelte-kit sync @ ${d} → ${r.ok ? 'ok' : 'fail（allowFail 放行）'}`)
+    try {
+      const ls = run('git', ['ls-files', '*svelte.config.js'], { allowFail: true, env: noGitEnv(), cwd: process.cwd() })
+      const dirs = svelteConfigDirs((ls.stdout || '').split('\n'), process.cwd())
+      const nodeComponent = configured.config.components.find((component) => ['pnpm', 'npm', 'yarn', 'bun'].includes(component.tool))
+      const syncCommand = configured.configured
+        ? nodeComponent?.tool === 'npm'
+          ? ['npm', 'exec', '--', 'svelte-kit', 'sync']
+          : nodeComponent?.tool === 'bun'
+            ? ['bun', 'x', 'svelte-kit', 'sync']
+            : nodeComponent
+              ? [nodeComponent.tool, 'exec', 'svelte-kit', 'sync']
+              : null
+        : [prefixParts[0], ...prefixParts.slice(1), 'exec', 'svelte-kit', 'sync']
+      for (const d of dirs) {
+        if (!syncCommand) {
+          log(`[${nowStamp()}] ## bootstrap: svelte-kit sync @ ${d} → skip（未找到 Node 组件工具）`)
+          continue
         }
-      } catch (e) {
-        log(`[${nowStamp()}] ## bootstrap: svelte-kit sync 探测失败（fail-open）: ${e?.message ?? e}`)
+        const r = run(syncCommand[0], syncCommand.slice(1), { allowFail: true, cwd: d, env: { ...process.env, ...noGitEnv() } })
+        log(`[${nowStamp()}] ## bootstrap: svelte-kit sync @ ${d} → ${r.ok ? 'ok' : 'fail（allowFail 放行）'}`)
       }
+    } catch (e) {
+      log(`[${nowStamp()}] ## bootstrap: svelte-kit sync 探测失败（fail-open）: ${e?.message ?? e}`)
     }
     const verifyEnv = { ...process.env, ...noGitEnv() }
-    const turboForce = configured.config.runtime?.turboForce ?? (process.env.IDD_TURBO_FORCE !== '0')
+    const turboForce = process.env.IDD_TURBO_FORCE !== undefined
+      ? process.env.IDD_TURBO_FORCE !== '0'
+      : (configured.config.runtime?.turboForce ?? true)
     if (turboForce) verifyEnv.TURBO_FORCE = 'true'
     else delete verifyEnv.TURBO_FORCE
     const sidecarDir = process.env.LOG ? join(process.env.LOG, '..', `${process.env.RUN_ID}-verify`) : undefined

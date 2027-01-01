@@ -20,7 +20,7 @@ export function loadInstallPlan(cwd = process.cwd(), env = process.env) {
   return { ...config, root: cwd }
 }
 
-export function runInstallPlanSync(plan, { cwd = plan.root, runCmd = run, onEvent = () => {}, timeoutMs = 30 * 60_000 } = {}) {
+export function runInstallPlanSync(plan, { cwd = plan.root, runCmd = run, onEvent = () => {}, timeoutMs = 30 * 60_000, slotBase = machineSlotBase() } = {}) {
   const results = []
   const sleep = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch { /* 环境不支持时退化为短轮询 */ } }
   for (const component of plan.components) {
@@ -30,7 +30,7 @@ export function runInstallPlanSync(plan, { cwd = plan.root, runCmd = run, onEven
     }
     const componentCwd = join(cwd, component.path)
     const slotName = `pkg-cache:${component.tool || component.name}`
-    const slot = acquireSlot(machineSlotBase(), slotName, { timeoutMs, pollMs: 1_000, sleep })
+    const slot = acquireSlot(slotBase, slotName, { timeoutMs, pollMs: 1_000, sleep })
     if (!slot.ok && slot.kind !== 'create-failed') {
       const error = `pkg-cache slot busy: ${slot.error}`
       onEvent(`[install] ${component.name}: ${error}`)
@@ -44,7 +44,7 @@ export function runInstallPlanSync(plan, { cwd = plan.root, runCmd = run, onEven
       results.push({ name: component.name, ...result })
       if (!result.ok) return { ok: false, results }
     } finally {
-      if (slot.ok) releaseSlot(machineSlotBase(), slotName, slot.slotDir)
+      if (slot.ok) releaseSlot(slotBase, slotName, slot.slotDir)
     }
   }
   return { ok: true, results }

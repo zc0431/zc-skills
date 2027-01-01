@@ -2,7 +2,7 @@
 // The file is intentionally small: components, verification commands, runtime limits.
 // Build-system details stay in the project's own package manifests and task runners.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export const CONFIG_VERSION = 1
 export const CONFIG_RELATIVE_PATH = '.agents/idd.json'
@@ -56,11 +56,11 @@ function nodeTool(dir) {
   return 'pnpm'
 }
 
-function nodeInstall(tool) {
-  if (tool === 'npm') return ['npm', 'ci', '--prefer-offline']
-  if (tool === 'yarn') return ['yarn', 'install', '--immutable', '--prefer-offline']
-  if (tool === 'bun') return ['bun', 'install', '--frozen-lockfile']
-  return ['pnpm', 'install', '--frozen-lockfile', '--prefer-offline']
+function nodeInstall(tool, dir) {
+  if (tool === 'npm') return existsSync(join(dir, 'package-lock.json')) ? ['npm', 'ci', '--prefer-offline'] : ['npm', 'install', '--prefer-offline']
+  if (tool === 'yarn') return existsSync(join(dir, 'yarn.lock')) ? ['yarn', 'install', '--immutable', '--prefer-offline'] : ['yarn', 'install', '--prefer-offline']
+  if (tool === 'bun') return existsSync(join(dir, 'bun.lockb')) || existsSync(join(dir, 'bun.lock')) ? ['bun', 'install', '--frozen-lockfile'] : ['bun', 'install']
+  return existsSync(join(dir, 'pnpm-lock.yaml')) ? ['pnpm', 'install', '--frozen-lockfile', '--prefer-offline'] : ['pnpm', 'install', '--prefer-offline']
 }
 
 function detectOne(dir) {
@@ -70,30 +70,43 @@ function detectOne(dir) {
       name: 'node',
       path: '.',
       tool,
-      install: nodeInstall(tool),
+      install: nodeInstall(tool, dir),
       ready: ['node', '-e', "require('fs').statSync('node_modules')"],
       verify: [],
     }
   }
   if (existsSync(join(dir, 'pyproject.toml'))) {
     if (existsSync(join(dir, 'uv.lock'))) {
-      return { name: 'python', path: '.', tool: 'uv', install: ['uv', 'sync', '--frozen'], ready: ['uv', 'run', 'python', '-c', 'import sys'], verify: [] }
+      return { name: 'python', path: '.', tool: 'uv', install: ['uv', 'sync', '--frozen'], ready: ['uv', 'sync', '--check', '--frozen'], verify: [] }
     }
     if (existsSync(join(dir, 'poetry.lock'))) {
-      return { name: 'python', path: '.', tool: 'poetry', install: ['poetry', 'install', '--no-interaction'], ready: ['poetry', 'run', 'python', '-c', 'import sys'], verify: [] }
+      return { name: 'python', path: '.', tool: 'poetry', install: ['poetry', 'install', '--no-interaction'], ready: ['poetry', 'run', 'python', '-m', 'pip', 'check'], verify: [] }
     }
-    return { name: 'python', path: '.', tool: 'python', install: ['python', '-m', 'pip', 'install', '-e', '.'], ready: ['python', '-c', 'import sys'], verify: [] }
+    return { name: 'python', path: '.', tool: 'python', install: ['python', '-m', 'pip', 'install', '-e', '.'], ready: ['python', '-m', 'pip', 'check'], verify: [] }
   }
   if (existsSync(join(dir, 'requirements.txt'))) {
-    return { name: 'python', path: '.', tool: 'python', install: ['python', '-m', 'pip', 'install', '-r', 'requirements.txt'], ready: ['python', '-c', 'import sys'], verify: [] }
+    return { name: 'python', path: '.', tool: 'python', install: ['python', '-m', 'pip', 'install', '-r', 'requirements.txt'], ready: ['python', '-m', 'pip', 'check'], verify: [] }
   }
   if (existsSync(join(dir, 'Cargo.toml'))) {
-    return { name: 'rust', path: '.', tool: 'cargo', install: ['cargo', 'fetch', '--locked'], ready: ['cargo', 'metadata', '--no-deps', '--format-version', '1'], verify: [] }
+    return { name: 'rust', path: '.', tool: 'cargo', install: ['cargo', 'fetch', '--locked'], ready: ['cargo', 'metadata', '--locked', '--format-version', '1'], verify: [] }
   }
   if (existsSync(join(dir, 'go.mod'))) {
     return { name: 'go', path: '.', tool: 'go', install: ['go', 'mod', 'download'], ready: ['go', 'list', './...'], verify: [] }
   }
   return null
+}
+
+function isWorkspaceRoot(dir) {
+  if (existsSync(join(dir, 'pnpm-workspace.yaml')) || existsSync(join(dir, 'go.work'))) return true
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+    if (pkg.workspaces) return true
+  } catch { /* not a JSON workspace */ }
+  try {
+    const cargo = readFileSync(join(dir, 'Cargo.toml'), 'utf8')
+    if (/^\s*\[workspace\]\s*$/m.test(cargo)) return true
+  } catch { /* not a Cargo workspace */ }
+  return false
 }
 
 export function detectComponents(root) {
@@ -105,6 +118,7 @@ export function detectComponents(root) {
       one.path = relative(root, dir).split('\\').join('/') || '.'
       if (one.path !== '.') one.name = one.path.replace(/[^a-zA-Z0-9._-]+/g, '-')
       found.push(one)
+      if (isWorkspaceRoot(dir)) return
     }
     let entries
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
@@ -129,9 +143,10 @@ export function validateConfig(config, root = process.cwd()) {
     names.add(raw.name)
     if (typeof raw.path !== 'string' || !raw.path.trim()) throw new Error(`组件 ${raw.name} 缺少 path`)
     const componentPath = raw.path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/$/, '') || '.'
+    if (isAbsolute(componentPath) || /^[A-Za-z]:\//.test(componentPath) || componentPath.startsWith('//')) throw new Error(`组件 ${raw.name} 的 path 必须是仓库相对路径: ${raw.path}`)
     const abs = resolve(root, componentPath)
     const rel = relative(root, abs)
-    if (rel.startsWith('..') || resolve(root, rel) !== abs) throw new Error(`组件 ${raw.name} 的 path 越出仓库: ${raw.path}`)
+    if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) throw new Error(`组件 ${raw.name} 的 path 越出仓库: ${raw.path}`)
     const install = raw.install == null ? [] : parseCommand(raw.install, `组件 ${raw.name} install`)
     const ready = raw.ready == null ? [] : parseCommand(raw.ready, `组件 ${raw.name} ready`)
     const verify = raw.verify == null ? [] : (Array.isArray(raw.verify) ? raw.verify : [raw.verify]).map((x) => parseCommand(x, `组件 ${raw.name} verify`))

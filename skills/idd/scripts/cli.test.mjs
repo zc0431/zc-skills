@@ -34,6 +34,17 @@ test('idd config init: 自动发现跨栈组件并写入薄配置', () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('idd config init --force: 可修复损坏的 JSON 配置', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-cli-force-'))
+  try {
+    mkdirSync(join(dir, '.agents'))
+    writeFileSync(join(dir, '.agents', 'idd.json'), '{broken')
+    const r = run(['config', 'init', '--force'], dir)
+    assert.equal(r.status, 0, r.stderr)
+    assert.doesNotThrow(() => JSON.parse(readFileSync(join(dir, '.agents', 'idd.json'), 'utf8')))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('idd config show: 输出解析后的项目配置', () => {
   const dir = mkdtempSync(join(tmpdir(), 'idd-cli-show-'))
   try {

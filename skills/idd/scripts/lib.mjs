@@ -115,10 +115,19 @@ const childTimeoutDefault = () => {
   return Number.isFinite(v) && v > 0 ? v : 600_000
 }
 
-export function quoteWindowsCmdArg(value) {
-  const text = String(value)
-  if (!/[\s"&|<>^()%!]/.test(text)) return text
-  return `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`
+const WINDOWS_CMD_META = /([()\][%!^"`<>&|;, *?])/g
+export function quoteWindowsCmdArg(value, doubleEscapeMetaChars = false) {
+  let text = String(value)
+  text = text.replace(/(\\*)"/g, '$1$1\\"')
+  text = text.replace(/(\\*)$/, '$1$1')
+  text = `"${text}"`
+  text = text.replace(WINDOWS_CMD_META, '^$1')
+  if (doubleEscapeMetaChars) text = text.replace(WINDOWS_CMD_META, '^$1')
+  return text
+}
+
+function quoteWindowsCmdCommand(value) {
+  return String(value).replace(WINDOWS_CMD_META, '^$1')
 }
 
 export function run(file, args, { allowFail = false, cwd, env, timeoutMs } = {}) {
@@ -133,10 +142,14 @@ export function run(file, args, { allowFail = false, cwd, env, timeoutMs } = {})
   childEnv.GIT_SEQUENCE_EDITOR = 'true'
   const exe = resolveExe(file) ?? { file, shell: false }
   const timeout = timeoutMs ?? childTimeoutDefault()
-  // .cmd 必须 shell——Node 对「shell + args 数组」有弃用警告（参数不转义只拼接）。
-  // 逐个按 cmd.exe 规则引用，避免 --jq 中的 |、&、> 被外壳解释。
+  // .cmd 必须经 cmd.exe。沿用 cross-spawn 的转义形态：命令与参数分别转义，
+  // windowsVerbatimArguments 避免 Node 二次引用；--jq 中的 |、%、& 不会被外壳解释。
   const r = exe.shell
-    ? spawnSync([exe.file, ...args].map(quoteWindowsCmdArg).join(' '), { encoding: 'utf8', shell: true, windowsHide: true, cwd, env: childEnv, timeout, maxBuffer: RUN_MAX_BUFFER })
+    ? (() => {
+      const doubleEscape = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i.test(exe.file)
+      const shellCommand = [quoteWindowsCmdCommand(exe.file), ...args.map((arg) => quoteWindowsCmdArg(arg, doubleEscape))].join(' ')
+      return spawnSync(process.env.comspec || 'cmd.exe', ['/d', '/s', '/c', `"${shellCommand}"`], { encoding: 'utf8', shell: false, windowsVerbatimArguments: true, windowsHide: true, cwd, env: childEnv, timeout, maxBuffer: RUN_MAX_BUFFER })
+    })()
     : spawnSync(exe.file, args, { encoding: 'utf8', shell: false, windowsHide: true, cwd, env: childEnv, timeout, maxBuffer: RUN_MAX_BUFFER })
   const timedOut = r.error?.code === 'ETIMEDOUT'
   const ok = r.status === 0 && !timedOut
@@ -1194,6 +1207,7 @@ export function detectPackageManager(cwd, { exists = existsSync, env = process.e
     ['package-lock.json', 'npm'],
     ['yarn.lock', 'yarn'],
     ['bun.lockb', 'bun'],
+    ['bun.lock', 'bun'],
   ]
   for (const [file, tool] of byLockfile) {
     if (exists(join(cwd, file))) {
@@ -1216,7 +1230,7 @@ export function detectPackageManager(cwd, { exists = existsSync, env = process.e
   // #24：未知栈收敛——有 package.json 才回退 pnpm install；纯内容仓（无任何清单）
   // 返回 skip 信号（cmd:null），createRunWorktree 跳过 install（回退 pnpm 会以
   // ERR_PNPM_NO_PKG_MANIFEST 必败，纯内容仓自举死锁）。
-  if (exists(join(cwd, 'package.json'))) return { cmd: ['pnpm', 'install', '--frozen-lockfile', '--prefer-offline'], tool: 'pnpm' }
+  if (exists(join(cwd, 'package.json'))) return { cmd: ['pnpm', 'install', '--prefer-offline'], tool: 'pnpm' }
   return { cmd: null, tool: 'none' }
 }
 

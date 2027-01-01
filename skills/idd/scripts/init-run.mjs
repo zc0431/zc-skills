@@ -188,7 +188,9 @@ if (isCli) {
   if (shouldCreateWorktree({ dirty, branch, forceWorktree })) {
     gitOk('fetch', 'upstream', 'main')
     WORKTREE_DIR = newRunWorktreePath() // 绝对路径：调用方后续 cd 后清理 trap 仍可解析
-    const res = createRunWorktree(WORKTREE_DIR, ['-f', 'upstream/main']) // add + pnpm install（与 claim §3.5 共用；#287 装配摩擦由此根治）
+    // 依赖安装统一由 claim 的组件化 install-plan 或显式 `idd install` 负责；
+    // 这里只装配 worktree，避免脏树路径与 claim 重复安装。
+    const res = createRunWorktree(WORKTREE_DIR, ['-f', 'upstream/main'], { install: () => ({ ok: true, skipped: true }) })
     if (!res.ok) {
       // 此刻 WORKTREE_DIR 还没 export 给父 shell——trap 够不着，必须自己回收，否则每次失败泄漏一个 worktree
       removeWorktree(WORKTREE_DIR)

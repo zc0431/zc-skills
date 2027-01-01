@@ -26,7 +26,7 @@ test('runInstallPlanSync: 按组件 cwd 执行安装命令', () => {
       { name: 'web', path: 'web', tool: 'pnpm', install: ['pnpm', 'install', '--frozen-lockfile'] },
       { name: 'api', path: 'api', tool: 'uv', install: ['uv', 'sync', '--frozen'] },
     ] }
-    const result = runInstallPlanSync(plan, { cwd: dir, runCmd: (file, args, opts) => { calls.push({ file, args, cwd: opts.cwd }); return { ok: true, stdout: '', stderr: '' } } })
+    const result = runInstallPlanSync(plan, { cwd: dir, slotBase: join(dir, 'slots'), runCmd: (file, args, opts) => { calls.push({ file, args, cwd: opts.cwd }); return { ok: true, stdout: '', stderr: '' } } })
     assert.equal(result.ok, true)
     assert.deepEqual(calls.map((c) => c.cwd), [join(dir, 'web'), join(dir, 'api')])
   } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -51,7 +51,7 @@ test('runInstallPlanSync: 任一组件失败即整体失败并保留原因', () 
   const dir = mkdtempSync(join(tmpdir(), 'idd-plan-fail-'))
   try {
     const plan = { root: dir, components: [{ name: 'api', path: '.', tool: 'uv', install: ['uv', 'sync', '--frozen'] }] }
-    const result = runInstallPlanSync(plan, { cwd: dir, runCmd: () => ({ ok: false, status: 1, stdout: '', stderr: 'boom' }) })
+    const result = runInstallPlanSync(plan, { cwd: dir, slotBase: join(dir, 'slots'), runCmd: () => ({ ok: false, status: 1, stdout: '', stderr: 'boom' }) })
     assert.equal(result.ok, false)
     assert.match(result.results[0].stderr, /boom/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
