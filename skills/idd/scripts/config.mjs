@@ -64,12 +64,12 @@ function nodeInstall(tool, dir) {
 }
 
 function pythonReady(dir, { project = false, requirements = false } = {}) {
-  const names = []
+  const rawRequirements = []
   if (project) {
     try {
       const text = readFileSync(join(dir, 'pyproject.toml'), 'utf8')
       const match = text.match(/^\s*name\s*=\s*["']([^"']+)["']/m)
-      if (match) names.push(match[1])
+      if (match) rawRequirements.push(match[1])
     } catch { /* no project name */ }
   }
   if (requirements) {
@@ -79,12 +79,11 @@ function pythonReady(dir, { project = false, requirements = false } = {}) {
         const trimmed = line.trim()
         if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('-')) continue
         const egg = trimmed.match(/#egg=([A-Za-z0-9_.-]+)/)
-        const match = egg || trimmed.match(/^([A-Za-z0-9_.-]+)/)
-        if (match) names.push(match[1])
+        rawRequirements.push(egg ? egg[1] : trimmed)
       }
     } catch { /* no requirements */ }
   }
-  const code = `import importlib.metadata as m, subprocess, sys; names=${JSON.stringify([...new Set(names)])}; [m.version(n) for n in names]; subprocess.run([sys.executable, '-m', 'pip', 'check'], check=True)`
+  const code = "from pip._vendor.packaging.requirements import Requirement; from importlib.metadata import version; import subprocess, sys; reqs=[Requirement(r) for r in " + JSON.stringify([...new Set(rawRequirements)]) + "]; [version(r.name) for r in reqs if r.marker is None or r.marker.evaluate()]; subprocess.run([sys.executable, '-m', 'pip', 'check'], check=True)"
   return ['python', '-c', code]
 }
 
@@ -176,11 +175,24 @@ function globToRegExp(pattern) {
   return new RegExp(out + '$')
 }
 
+function expandBraces(pattern) {
+  const match = pattern.match(/\{([^{}]+)\}/)
+  if (!match) return [pattern]
+  const before = pattern.slice(0, match.index)
+  const after = pattern.slice(match.index + match[0].length)
+  return match[1].split(',').flatMap((part) => expandBraces(before + part + after))
+}
+
+function normalizeWorkspacePattern(pattern) {
+  return pattern.replace(/^\.\//, '').replace(/\/$/, '')
+}
+
 function isWorkspaceMember(root, dir, patterns) {
   if (!patterns.length) return false
   const rel = relative(root, dir).split('\\').join('/')
-  const positive = patterns.filter((p) => !p.startsWith('!'))
-  const negative = patterns.filter((p) => p.startsWith('!')).map((p) => p.slice(1))
+  const expanded = patterns.flatMap(expandBraces).map(normalizeWorkspacePattern)
+  const positive = expanded.filter((p) => !p.startsWith('!'))
+  const negative = expanded.filter((p) => p.startsWith('!')).map((p) => p.slice(1))
   return positive.some((p) => globToRegExp(p).test(rel)) && !negative.some((p) => globToRegExp(p).test(rel))
 }
 

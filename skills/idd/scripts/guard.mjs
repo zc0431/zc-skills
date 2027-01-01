@@ -272,8 +272,12 @@ function main() {
         || (component.verify || []).some((command) => nodeTools.includes(command[0]))
         || ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lockb', 'bun.lock'].some((file) => existsSync(join(process.cwd(), component.path, file)))
       )
+      const configuredNodeCommand = [
+        ...configured.config.components.flatMap((component) => component.verify || []),
+        ...(configured.config.verify || []),
+      ].find((command) => nodeTools.includes(command[0]))
       const nodeTool = nodeComponent?.tool
-        || nodeComponent?.verify?.map((command) => command[0]).find((tool) => nodeTools.includes(tool))
+        || configuredNodeCommand?.[0]
         || (nodeComponent && existsSync(join(process.cwd(), nodeComponent.path, 'package-lock.json')) ? 'npm' : undefined)
         || (nodeComponent && existsSync(join(process.cwd(), nodeComponent.path, 'yarn.lock')) ? 'yarn' : undefined)
         || (nodeComponent && (existsSync(join(process.cwd(), nodeComponent.path, 'bun.lockb')) || existsSync(join(process.cwd(), nodeComponent.path, 'bun.lock'))) ? 'bun' : undefined)

@@ -70,6 +70,16 @@ test('detectComponents: pip readiness 能发现 requirements 中未安装的包'
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('detectComponents: pip readiness 尊重环境 markers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-pip-marker-'))
+  try {
+    writeFileSync(join(dir, 'requirements.txt'), 'idd-nonexistent-package-xyz; sys_platform == "never"\n')
+    const [component] = detectComponents(dir)
+    const result = spawnSync(component.ready[0], component.ready.slice(1), { cwd: dir, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('detectComponents: pnpm workspace 只生成根组件，不重复安装成员包', () => {
   const dir = mkdtempSync(join(tmpdir(), 'idd-config-ws-'))
   try {
@@ -97,6 +107,20 @@ test('detectComponents: workspace 去重不漏掉非成员组件', () => {
     writeFileSync(join(dir, 'other', 'package.json'), '{}')
     const components = detectComponents(dir)
     assert.deepEqual(components.map((c) => c.path).sort(), ['.', 'other', 'services/api'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('detectComponents: workspace 支持 ./ 前缀与 brace expansion', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-ws-glob-'))
+  try {
+    mkdirSync(join(dir, 'packages', 'a'), { recursive: true })
+    mkdirSync(join(dir, 'apps', 'b'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), '{}')
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - ./packages/*\n  - "{apps,packages}/*"\n')
+    writeFileSync(join(dir, 'packages', 'a', 'package.json'), '{}')
+    writeFileSync(join(dir, 'apps', 'b', 'package.json'), '{}')
+    const components = detectComponents(dir)
+    assert.deepEqual(components.map((c) => c.path), ['.'])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
