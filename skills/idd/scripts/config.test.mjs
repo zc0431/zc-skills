@@ -80,6 +80,16 @@ test('detectComponents: pip readiness 尊重环境 markers', () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('detectComponents: pip readiness 支持行内注释与续行', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-pip-comment-'))
+  try {
+    writeFileSync(join(dir, 'requirements.txt'), 'idd-nonexistent-package-xyz \\\n  ; sys_platform == "never" # always false\n')
+    const [component] = detectComponents(dir)
+    const result = spawnSync(component.ready[0], component.ready.slice(1), { cwd: dir, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('detectComponents: pnpm workspace 只生成根组件，不重复安装成员包', () => {
   const dir = mkdtempSync(join(tmpdir(), 'idd-config-ws-'))
   try {

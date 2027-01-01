@@ -75,12 +75,22 @@ function pythonReady(dir, { project = false, requirements = false } = {}) {
   if (requirements) {
     try {
       const text = readFileSync(join(dir, 'requirements.txt'), 'utf8')
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim()
-        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('-')) continue
-        const egg = trimmed.match(/#egg=([A-Za-z0-9_.-]+)/)
-        rawRequirements.push(egg ? egg[1] : trimmed)
+      let pending = ''
+      for (const rawLine of text.split(/\r?\n/)) {
+        let line = rawLine.trim()
+        if (pending) { line = `${pending} ${line}`.trim(); pending = '' }
+        if (line.endsWith('\\')) { pending = line.slice(0, -1).trim(); continue }
+        if (!line || line.startsWith('#')) continue
+        if (line.startsWith('-')) {
+          const editable = line.match(/^(?:-e|--editable)\s+(.+)$/)
+          if (!editable) continue
+          const egg = editable[1].match(/#egg=([A-Za-z0-9_.-]+)/)
+          line = egg ? egg[1] : editable[1]
+        }
+        line = line.replace(/\s+#.*$/, '').trim()
+        if (line) rawRequirements.push(line)
       }
+      if (pending) rawRequirements.push(pending.replace(/\s+#.*$/, '').trim())
     } catch { /* no requirements */ }
   }
   const code = "from pip._vendor.packaging.requirements import Requirement; from importlib.metadata import version; reqs=[Requirement(r) for r in " + JSON.stringify([...new Set(rawRequirements)]) + "]; [version(r.name) for r in reqs if r.marker is None or r.marker.evaluate()]"
