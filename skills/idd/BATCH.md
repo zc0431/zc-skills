@@ -32,7 +32,7 @@
 ```bash
 # 第 i 轮（N=1 时完全一致）——第二参传**本轮 issue 号**（非 batch 计数 N）；
 # batch 后缀不用手工拼：IDD_BATCH_I/N 在 env 里时 finalize-log 自动往 ## metric 追加 `- batch: i/N`
-node "$SKILL_DIR/finalize-log.mjs" "$LOG" "${ISSUE_N:-gov}" \
+node "$SKILL_DIR/deliver/finalize-log.mjs" "$LOG" "${ISSUE_N:-gov}" \
   "📋 #${ISSUE_N:-gov} → <type>(<scope>) PR #<M|-> | AC <n>/<n> green | 遗留 <count>"
 ```
 

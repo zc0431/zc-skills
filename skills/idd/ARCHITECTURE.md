@@ -37,7 +37,7 @@
 
 - `.agents/idd.json` 是项目级薄配置：组件路径、install/ready/verify 命令、运行上限。
 - 构建系统细节仍由项目原有的 package manifest、pyproject、Makefile/justfile 管理；idd 不复制构建规则。
-- `scripts/idd.mjs` 是唯一 CLI 入口，底层脚本是兼容与测试接缝。
+- `scripts/cli/idd.mjs` 是唯一 CLI 入口，底层脚本是兼容与测试接缝。
 - 安装与验证按组件执行；Node 的 `node_modules` 不再是全局唯一就绪信号。
 - 配置缺失时自动探测常见栈；配置存在时以文件为权威，环境变量只做临时覆盖。
 

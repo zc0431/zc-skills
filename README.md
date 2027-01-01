@@ -43,7 +43,7 @@ The agent reads the repository instructions, claims an issue, creates an isolate
 Generate the optional project-level configuration for multi-stack repositories:
 
 ```bash
-node /path/to/zc-skills/skills/idd/scripts/idd.mjs config init
+node /path/to/zc-skills/skills/idd/scripts/cli/idd.mjs config init
 ```
 
 See [`skills/idd/CONFIG.md`](skills/idd/CONFIG.md) for the configuration schema and LLM setup rules.
@@ -61,6 +61,14 @@ See [`skills/idd/CONFIG.md`](skills/idd/CONFIG.md) for the configuration schema 
         ├── CONFIG.md
         ├── ARCHITECTURE.md
         ├── scripts/
+        │   ├── cli/
+        │   ├── core/
+        │   ├── issue/
+        │   ├── claim/
+        │   ├── execute/
+        │   ├── deliver/
+        │   ├── recover/
+        │   └── governance/
         └── templates/
 ```
 
@@ -69,7 +77,7 @@ See [`skills/idd/CONFIG.md`](skills/idd/CONFIG.md) for the configuration schema 
 Run the skill test suite:
 
 ```bash
-node --test skills/idd/scripts/*.test.mjs
+find skills/idd/scripts -name '*.test.mjs' -print0 | xargs -0 node --test
 ```
 
 When adding a skill, create `skills/<name>/SKILL.md`, add a short `skills/<name>/README.md`, and update the catalog table above.

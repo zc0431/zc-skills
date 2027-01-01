@@ -5,7 +5,7 @@
    ```bash
    # ① 先把本次改动按 Conventional Commits 提交（见下）
    # ② 再跑：= fetch upstream + rebase；机械可解冲突自动解（见下），其余非零退出
-   node "$SKILL_DIR/idd.mjs" rebase
+   node "$SKILL_DIR/cli/idd.mjs" rebase
    ```
 
    rebase 冲突处理（#384/#393/#776 起四类机械冲突由 `rebase.mjs` 自动解——锁文件重生成 / README 变更日志 both-added / docs/prod 追加型 .md union keep-both / `apps/web/package.json` test 链 insert-only 合并（路径经 `IDD_WEB_PKG` 覆盖）——其余冲突拦截退出，**不** force-push，**不**跳过 rebase）：
@@ -22,7 +22,7 @@
    ```bash
    # stdout 是裸 PR 号（供 $() 捕获）——不要对默认输出做 eval（Git Bash 下裸号 eval 报 'command not found'，#1075）。
    # 习惯 init-run/claim 的 eval 形态时加 --export：eval "$(node deliver.mjs … --export)"
-   PR_N=$(node "$SKILL_DIR/idd.mjs" deliver "$N" "<type>(<scope>): <一句话摘要> (#<N>)" "$LOG")
+   PR_N=$(node "$SKILL_DIR/cli/idd.mjs" deliver "$N" "<type>(<scope>): <一句话摘要> (#<N>)" "$LOG")
    ```
 
 3. 追加到日志：
@@ -41,10 +41,10 @@
 
    ```bash
    # AC 全绿 → 关闭 issue
-   node "$SKILL_DIR/idd.mjs" finalize "$N" "$PR_N" "$LOG" "<AC 总结，从交付小节抄>" "$REPO_AUTHOR" "<issue-author>"
+   node "$SKILL_DIR/cli/idd.mjs" finalize "$N" "$PR_N" "$LOG" "<AC 总结，从交付小节抄>" "$REPO_AUTHOR" "<issue-author>"
 
    # AC 有未决遗留项 → 打 delivered 留裁决（#587；等待/红灯/回收流程与上面完全一致）
-   node "$SKILL_DIR/idd.mjs" finalize "$N" "$PR_N" "$LOG" "<AC 总结>" "$REPO_AUTHOR" "<issue-author>" \
+   node "$SKILL_DIR/cli/idd.mjs" finalize "$N" "$PR_N" "$LOG" "<AC 总结>" "$REPO_AUTHOR" "<issue-author>" \
      --delivered "<遗留清单——必须非空，就是裁决依据>"
    ```
 

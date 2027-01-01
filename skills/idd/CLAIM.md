@@ -24,7 +24,7 @@
 # 两步走（同 §0）：claim.mjs 失败时 stdout 为空、非零退出，直接 eval 会吞掉退出码。
 # branch-type ∈ feat | fix | chore，按 issue 类型选；绝不使用 ai/ 等自造前缀——
 # 本地钩子只放行 Conventional Commits 类型前缀。
-OUT=$(node "$SKILL_DIR/claim.mjs" "$NEXT" feat <short-slug> "<目标一句话>") || exit 1
+OUT=$(node "$SKILL_DIR/claim/claim.mjs" "$NEXT" feat <short-slug> "<目标一句话>") || exit 1
 eval "$OUT"
 [ -n "$WORKTREE_DIR" ] && cd "$WORKTREE_DIR"   # §3.5 认领即 worktree：cd 进 run 工作区，后续 §4/§6 全在其中执行
 # 成功进入环境: LOG(已 export) WORKTREE_DIR BRANCH ORIGIN REPO_AUTHOR LOCK（分支名: <type>/<date>-<slug>-${RUN_ID}）
@@ -56,7 +56,7 @@ claim.mjs 内部按序完成（脚本注释同样引用这些锚点）：
   | 每 run 私有工作面（各自 worktree 内编辑/测试/构建产物） | 一切以 run worktree 为 cwd 的操作 | 自由并行，受上限约束 |
   | 全局端口/固定路径产物（dev server、根目录制品） | start-all / dev server | 识别到即串行（limit=1），日志标注原因 |
 
-  **已落地加速机制（claim 自动执行，agent 无需手工）**：worktree 并行装配、install 后台化（sidecar 日志 + `[start]/[done]` 终态 + 20min 有界等待）、同机装配并发门控（默认 2 槽，拥挤显式报错不静默排队）。**agent 唯一动作**：首个依赖步骤（tdd-red/verify-loop）之前 `node "$SKILL_DIR/install-wait.mjs"` 同步收口。排障/调节 env：`IDD_INSTALL_BG=0`（同步回退）、`IDD_INSTALL_CMD`（覆盖安装命令）、`IDD_ASSEMBLE_SLOTS`/`IDD_ASSEMBLE_WAIT_MS`。机制细节见 ARCHITECTURE.md。
+  **已落地加速机制（claim 自动执行，agent 无需手工）**：worktree 并行装配、install 后台化（sidecar 日志 + `[start]/[done]` 终态 + 20min 有界等待）、同机装配并发门控（默认 2 槽，拥挤显式报错不静默排队）。**agent 唯一动作**：首个依赖步骤（tdd-red/verify-loop）之前 `node "$SKILL_DIR/execute/install-wait.mjs"` 同步收口。排障/调节 env：`IDD_INSTALL_BG=0`（同步回退）、`IDD_INSTALL_CMD`（覆盖安装命令）、`IDD_ASSEMBLE_SLOTS`/`IDD_ASSEMBLE_WAIT_MS`。机制细节见 ARCHITECTURE.md。
 
   **已知代价与守护**：主检出停在非 main tip 时 init-run 触发 #867 自举重跑（时间翻倍）——是新鲜度保护不是缺陷，主检出应常驻 main。
 

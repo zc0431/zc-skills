@@ -66,8 +66,8 @@ The agent does not ask questions during a run. Missing decisions are recorded as
 Generate a thin project config once, then commit it with the repository:
 
 ```bash
-node /path/to/zc-skills/skills/idd/scripts/idd.mjs config init
-node /path/to/zc-skills/skills/idd/scripts/idd.mjs config check
+node /path/to/zc-skills/skills/idd/scripts/cli/idd.mjs config init
+node /path/to/zc-skills/skills/idd/scripts/cli/idd.mjs config check
 ```
 
 The generated `.agents/idd.json` describes components, install/readiness/verification commands, and runtime limits. It supports multi-stack repositories without sharing `node_modules` or virtual environments. See [CONFIG.md](CONFIG.md) for the LLM configuration rules.
@@ -131,7 +131,7 @@ These controls reduce coordination failures; they do not replace code review or 
 Run all tests:
 
 ```bash
-node --test skills/idd/scripts/*.test.mjs
+find skills/idd/scripts -name '*.test.mjs' -print0 | xargs -0 node --test
 ```
 
 The suite uses Node's built-in test runner and has no package-install step. Some integration cases are platform-specific and skip when the required operating-system features are unavailable.
