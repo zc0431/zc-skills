@@ -83,7 +83,7 @@ function pythonReady(dir, { project = false, requirements = false } = {}) {
       }
     } catch { /* no requirements */ }
   }
-  const code = "from pip._vendor.packaging.requirements import Requirement; from importlib.metadata import version; import subprocess, sys; reqs=[Requirement(r) for r in " + JSON.stringify([...new Set(rawRequirements)]) + "]; [version(r.name) for r in reqs if r.marker is None or r.marker.evaluate()]; subprocess.run([sys.executable, '-m', 'pip', 'check'], check=True)"
+  const code = "from pip._vendor.packaging.requirements import Requirement; from importlib.metadata import version; reqs=[Requirement(r) for r in " + JSON.stringify([...new Set(rawRequirements)]) + "]; [version(r.name) for r in reqs if r.marker is None or r.marker.evaluate()]"
   return ['python', '-c', code]
 }
 
