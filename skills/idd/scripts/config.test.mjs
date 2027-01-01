@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { CONFIG_VERSION, detectComponents, loadConfig, parseCommand, saveConfig, validateConfig } from './config.mjs'
 
 test('parseCommand: 支持引号与转义，生成参数数组', () => {
@@ -59,6 +60,16 @@ test('detectComponents: 多栈 monorepo 生成多个组件且剪枝 node_modules
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('detectComponents: pip readiness 能发现 requirements 中未安装的包', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-pip-ready-'))
+  try {
+    writeFileSync(join(dir, 'requirements.txt'), 'idd-nonexistent-package-xyz==1.0.0\n')
+    const [component] = detectComponents(dir)
+    const result = spawnSync(component.ready[0], component.ready.slice(1), { cwd: dir, encoding: 'utf8' })
+    assert.notEqual(result.status, 0)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('detectComponents: pnpm workspace 只生成根组件，不重复安装成员包', () => {
   const dir = mkdtempSync(join(tmpdir(), 'idd-config-ws-'))
   try {
@@ -69,6 +80,23 @@ test('detectComponents: pnpm workspace 只生成根组件，不重复安装成�
     const components = detectComponents(dir)
     assert.equal(components.length, 1)
     assert.equal(components[0].path, '.')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('detectComponents: workspace 去重不漏掉非成员组件', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-config-ws-mixed-'))
+  try {
+    mkdirSync(join(dir, 'packages', 'a'), { recursive: true })
+    mkdirSync(join(dir, 'services', 'api'), { recursive: true })
+    mkdirSync(join(dir, 'other'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), '{}')
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+    writeFileSync(join(dir, 'packages', 'a', 'package.json'), '{}')
+    writeFileSync(join(dir, 'services', 'api', 'pyproject.toml'), '[project]\nname="api"\n')
+    writeFileSync(join(dir, 'services', 'api', 'uv.lock'), '')
+    writeFileSync(join(dir, 'other', 'package.json'), '{}')
+    const components = detectComponents(dir)
+    assert.deepEqual(components.map((c) => c.path).sort(), ['.', 'other', 'services/api'])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

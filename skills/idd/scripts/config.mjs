@@ -63,6 +63,31 @@ function nodeInstall(tool, dir) {
   return existsSync(join(dir, 'pnpm-lock.yaml')) ? ['pnpm', 'install', '--frozen-lockfile', '--prefer-offline'] : ['pnpm', 'install', '--prefer-offline']
 }
 
+function pythonReady(dir, { project = false, requirements = false } = {}) {
+  const names = []
+  if (project) {
+    try {
+      const text = readFileSync(join(dir, 'pyproject.toml'), 'utf8')
+      const match = text.match(/^\s*name\s*=\s*["']([^"']+)["']/m)
+      if (match) names.push(match[1])
+    } catch { /* no project name */ }
+  }
+  if (requirements) {
+    try {
+      const text = readFileSync(join(dir, 'requirements.txt'), 'utf8')
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('-')) continue
+        const egg = trimmed.match(/#egg=([A-Za-z0-9_.-]+)/)
+        const match = egg || trimmed.match(/^([A-Za-z0-9_.-]+)/)
+        if (match) names.push(match[1])
+      }
+    } catch { /* no requirements */ }
+  }
+  const code = `import importlib.metadata as m, subprocess, sys; names=${JSON.stringify([...new Set(names)])}; [m.version(n) for n in names]; subprocess.run([sys.executable, '-m', 'pip', 'check'], check=True)`
+  return ['python', '-c', code]
+}
+
 function detectOne(dir) {
   if (existsSync(join(dir, 'package.json'))) {
     const tool = nodeTool(dir)
@@ -82,10 +107,10 @@ function detectOne(dir) {
     if (existsSync(join(dir, 'poetry.lock'))) {
       return { name: 'python', path: '.', tool: 'poetry', install: ['poetry', 'install', '--no-interaction'], ready: ['poetry', 'run', 'python', '-m', 'pip', 'check'], verify: [] }
     }
-    return { name: 'python', path: '.', tool: 'python', install: ['python', '-m', 'pip', 'install', '-e', '.'], ready: ['python', '-m', 'pip', 'check'], verify: [] }
+    return { name: 'python', path: '.', tool: 'python', install: ['python', '-m', 'pip', 'install', '-e', '.'], ready: pythonReady(dir, { project: true }), verify: [] }
   }
   if (existsSync(join(dir, 'requirements.txt'))) {
-    return { name: 'python', path: '.', tool: 'python', install: ['python', '-m', 'pip', 'install', '-r', 'requirements.txt'], ready: ['python', '-m', 'pip', 'check'], verify: [] }
+    return { name: 'python', path: '.', tool: 'python', install: ['python', '-m', 'pip', 'install', '-r', 'requirements.txt'], ready: pythonReady(dir, { requirements: true }), verify: [] }
   }
   if (existsSync(join(dir, 'Cargo.toml'))) {
     return { name: 'rust', path: '.', tool: 'cargo', install: ['cargo', 'fetch', '--locked'], ready: ['cargo', 'metadata', '--locked', '--format-version', '1'], verify: [] }
@@ -96,35 +121,87 @@ function detectOne(dir) {
   return null
 }
 
-function isWorkspaceRoot(dir) {
-  if (existsSync(join(dir, 'pnpm-workspace.yaml')) || existsSync(join(dir, 'go.work'))) return true
+function workspacePatterns(dir) {
+  const patterns = []
+  try {
+    const yaml = readFileSync(join(dir, 'pnpm-workspace.yaml'), 'utf8')
+    let inPackages = false
+    for (const line of yaml.split(/\r?\n/)) {
+      if (/^packages:\s*$/.test(line)) { inPackages = true; continue }
+      if (inPackages && /^\S/.test(line)) break
+      if (inPackages) {
+        const match = line.match(/^\s*-\s*["']?([^"'#]+)["']?\s*$/)
+        if (match) patterns.push(match[1].trim())
+      }
+    }
+  } catch { /* no pnpm workspace */ }
   try {
     const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-    if (pkg.workspaces) return true
-  } catch { /* not a JSON workspace */ }
+    const workspaces = Array.isArray(pkg.workspaces) ? pkg.workspaces : pkg.workspaces?.packages
+    if (Array.isArray(workspaces)) patterns.push(...workspaces.filter((x) => typeof x === 'string'))
+  } catch { /* no npm/yarn workspace */ }
   try {
     const cargo = readFileSync(join(dir, 'Cargo.toml'), 'utf8')
-    if (/^\s*\[workspace\]\s*$/m.test(cargo)) return true
-  } catch { /* not a Cargo workspace */ }
-  return false
+    const members = cargo.match(/members\s*=\s*\[([\s\S]*?)\]/)
+    if (members) for (const match of members[1].matchAll(/["']([^"']+)["']/g)) patterns.push(match[1])
+  } catch { /* no Cargo workspace */ }
+  try {
+    const gowork = readFileSync(join(dir, 'go.work'), 'utf8')
+    let inUse = false
+    for (const line of gowork.split(/\r?\n/)) {
+      if (/^use\s*\(/.test(line)) { inUse = true; continue }
+      if (inUse && /^\)/.test(line)) { inUse = false; continue }
+      if (inUse) {
+        const match = line.match(/^\s*["']?([^"'\s]+)["']?\s*$/)
+        if (match) patterns.push(match[1])
+      } else {
+        const match = line.match(/^use\s+["']?([^"'\s]+)["']?\s*$/)
+        if (match) patterns.push(match[1])
+      }
+    }
+  } catch { /* no go workspace */ }
+  return patterns
+}
+
+function globToRegExp(pattern) {
+  let out = '^'
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') { out += '.*'; i++ }
+      else out += '[^/]*'
+    } else if (ch === '?') out += '[^/]'
+    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(out + '$')
+}
+
+function isWorkspaceMember(root, dir, patterns) {
+  if (!patterns.length) return false
+  const rel = relative(root, dir).split('\\').join('/')
+  const positive = patterns.filter((p) => !p.startsWith('!'))
+  const negative = patterns.filter((p) => p.startsWith('!')).map((p) => p.slice(1))
+  return positive.some((p) => globToRegExp(p).test(rel)) && !negative.some((p) => globToRegExp(p).test(rel))
 }
 
 export function detectComponents(root) {
   const found = []
-  const walk = (dir, depth) => {
+  const walk = (dir, depth, inheritedPatterns = []) => {
     if (depth > 3) return
     const one = detectOne(dir)
+    const patterns = [...inheritedPatterns, ...(one ? workspacePatterns(dir) : [])]
     if (one) {
       one.path = relative(root, dir).split('\\').join('/') || '.'
       if (one.path !== '.') one.name = one.path.replace(/[^a-zA-Z0-9._-]+/g, '-')
       found.push(one)
-      if (isWorkspaceRoot(dir)) return
     }
     let entries
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
     for (const entry of entries) {
       if (!entry.isDirectory() || PRUNE_DIRS.has(entry.name) || entry.name.startsWith('.')) continue
-      walk(join(dir, entry.name), depth + 1)
+      const child = join(dir, entry.name)
+      if (isWorkspaceMember(root, child, patterns)) continue
+      walk(child, depth + 1, patterns)
     }
   }
   walk(root, 0)

@@ -4,7 +4,7 @@
 //       node guard.mjs verify-loop                # §4.A 步骤4 typecheck/lint/build/test 3 次重试
 // 需 LOG 已导出（claim.mjs 之后）——拦截记录必须落运行日志，不许 /tmp 兜底。
 import { pathToFileURL } from 'node:url'
-import { mkdirSync, appendFileSync, statSync, realpathSync } from 'node:fs'
+import { mkdirSync, appendFileSync, existsSync, statSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { appendLog, releaseClaim, run, writeBootLog, loadEnvStateFile, verifyRunOwnership, noGitEnv, nowStamp, startHeartbeat, markVerifyRed, clearVerifyRed } from './lib.mjs'
 import { writeScenarioSlice, resolveGateBase, changedPathsFromGit } from './scenario.mjs'
@@ -266,14 +266,25 @@ function main() {
     try {
       const ls = run('git', ['ls-files', '*svelte.config.js'], { allowFail: true, env: noGitEnv(), cwd: process.cwd() })
       const dirs = svelteConfigDirs((ls.stdout || '').split('\n'), process.cwd())
-      const nodeComponent = configured.config.components.find((component) => ['pnpm', 'npm', 'yarn', 'bun'].includes(component.tool))
+      const nodeTools = ['pnpm', 'npm', 'yarn', 'bun']
+      const nodeComponent = configured.config.components.find((component) =>
+        nodeTools.includes(component.tool)
+        || (component.verify || []).some((command) => nodeTools.includes(command[0]))
+        || ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lockb', 'bun.lock'].some((file) => existsSync(join(process.cwd(), component.path, file)))
+      )
+      const nodeTool = nodeComponent?.tool
+        || nodeComponent?.verify?.map((command) => command[0]).find((tool) => nodeTools.includes(tool))
+        || (nodeComponent && existsSync(join(process.cwd(), nodeComponent.path, 'package-lock.json')) ? 'npm' : undefined)
+        || (nodeComponent && existsSync(join(process.cwd(), nodeComponent.path, 'yarn.lock')) ? 'yarn' : undefined)
+        || (nodeComponent && (existsSync(join(process.cwd(), nodeComponent.path, 'bun.lockb')) || existsSync(join(process.cwd(), nodeComponent.path, 'bun.lock'))) ? 'bun' : undefined)
+        || (nodeComponent ? 'pnpm' : undefined)
       const syncCommand = configured.configured
-        ? nodeComponent?.tool === 'npm'
+        ? nodeTool === 'npm'
           ? ['npm', 'exec', '--', 'svelte-kit', 'sync']
-          : nodeComponent?.tool === 'bun'
+          : nodeTool === 'bun'
             ? ['bun', 'x', 'svelte-kit', 'sync']
-            : nodeComponent
-              ? [nodeComponent.tool, 'exec', 'svelte-kit', 'sync']
+            : nodeTool
+              ? [nodeTool, 'exec', 'svelte-kit', 'sync']
               : null
         : [prefixParts[0], ...prefixParts.slice(1), 'exec', 'svelte-kit', 'sync']
       for (const d of dirs) {

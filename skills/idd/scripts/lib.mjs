@@ -71,7 +71,8 @@ function resolveExe(file) {
     return r.error ? null : { file: f, shell: false }
   }
   const probeShell = (f) => {
-    const r = spawnSync(`${f} --version`, { stdio: 'ignore', shell: true, windowsHide: true })
+    const quoted = /[\s"&|<>^()%!]/.test(f) ? `"${f.replace(/"/g, '\\"')}"` : f
+    const r = spawnSync(`${quoted} --version`, { stdio: 'ignore', shell: true, windowsHide: true })
     return r.error || r.status !== 0 ? null : { file: f, shell: true }
   }
   let hit = probe(file)
